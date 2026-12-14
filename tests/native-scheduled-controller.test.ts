@@ -28,6 +28,31 @@ beforeEach(async()=>{
 });
 afterEach(async()=>{controller.close();dom.window.close();await rm(directory,{recursive:true,force:true});});
 test('controller chooses native text and Undo removes it before restoring text',async()=>{await controller.openEditor();await save();expect(state.scheduled).toHaveLength(0);expect(controller.jobs).toHaveLength(1);expect(controller.jobs[0].route).toBe('native');expect(controller.runtime.notice?.text).toContain('Scheduled in WhatsApp');await controller.action({type:'scheduleJob',id:controller.jobs[0].id,operation:'undo'});expect(page.fixtureNativeItems).toHaveLength(0);expect(snapshot.draft).toBe('Native controller text');});
+test('losing WhatsApp on save keeps the draft out of both queues until explicit fallback',async()=>{
+ await controller.openEditor();
+ page.fixtureNativeConnected=false;
+ await save('Keep draft',{requireNative:true});
+ expect(editor()).toMatchObject({nativeRefused:true,nativeRetry:true,nativeError:'routeChanged',busy:false});
+ expect(controller.jobs).toHaveLength(0);
+ expect(state.scheduled).toHaveLength(0);
+ await save('Keep draft',{requireNative:false});
+ expect(state.scheduled).toEqual([expect.objectContaining({route:'local',state:'pending',text:'Keep draft'})]);
+ expect(page.fixtureNativeItems).toHaveLength(0);
+});
+test('a lost native preview cannot cancel an accepted message. Retry replaces it once',async()=>{
+ await controller.openEditor();await save('Original');
+ const original=structuredClone(page.fixtureNativeItems[0]);
+ await controller.openEditor(controller.jobs[0].id);
+ page.fixtureNativeConnected=false;
+ await save('Edited',{requireNative:true});
+ expect(editor().nativeError).toBe('routeChanged');
+ expect(page.fixtureNativeItems).toEqual([original]);
+ expect(state.scheduled).toHaveLength(0);
+ page.fixtureNativeConnected=true;
+ await save('Edited',{requireNative:true});
+ expect(page.fixtureNativeItems.map((item:any)=>item.text)).toEqual(['Edited']);
+ expect(state.scheduled).toHaveLength(0);
+});
 test('controller edits via unschedule plus schedule and can move native to local under ten minutes',async()=>{
  await controller.openEditor();await save();const first=controller.jobs[0];await controller.openEditor(first.id);await save('Replacement');expect(page.fixtureNativeItems).toHaveLength(1);expect(page.fixtureNativeItems[0].text).toBe('Replacement');expect(page.fixtureNativeItems[0].msgId).not.toBe(first.native?.msgId);
  await controller.openEditor(first.id);await save('Local replacement',{due:Date.now()+300000});expect(page.fixtureNativeItems).toHaveLength(0);expect(state.scheduled).toHaveLength(1);expect(state.scheduled[0]).toMatchObject({route:'local',state:'pending',text:'Local replacement'});
@@ -68,7 +93,7 @@ test('failed local save after native cancellation retains a removable recovery i
 });
 test('Try again remains native-only when eligibility changes; Companion requires its explicit action',async()=>{
  page.fixtureNativeReject=true;await controller.openEditor();await save();const refusedId=controller.jobs[0].id;
- await save('Refused retry',{due:Date.now()+300000,retryNative:true});expect(editor()).toMatchObject({nativeRefused:true,nativeIntentId:refusedId,busy:false});expect(state.scheduled).toEqual([expect.objectContaining({route:'native',state:'failed'})]);expect(page.fixtureNativeItems).toHaveLength(0);
+ await save('Refused retry',{due:Date.now()+300000,requireNative:true});expect(editor()).toMatchObject({nativeRefused:true,nativeIntentId:refusedId,busy:false});expect(state.scheduled).toEqual([expect.objectContaining({route:'native',state:'failed'})]);expect(page.fixtureNativeItems).toHaveLength(0);
  await save('Explicit Companion',{due:Date.now()+300000});expect(state.scheduled).toEqual([expect.objectContaining({route:'local',text:'Explicit Companion'})]);
 });
 test('native waiting result releases the popover without awaiting a hung draft clear',async()=>{
@@ -132,7 +157,7 @@ test('restart without a cancellation receipt recovers the removed original and S
  expect(state.scheduled).toEqual([expect.objectContaining({id:accepted.id,text:'Restart edit',state:'failed',reason:'Removed from WhatsApp. Save to finish scheduling.',native:{nonce:expect.any(String),baseline:[],settled:true,neverInvoked:true}})]);
  await controller.native.refresh(accepted.destination);expect(page.fixtureNativeItems).toHaveLength(0);
  await controller.openEditor(accepted.id);const schedule=vi.spyOn(page.require('WAWebSendScheduledMsgAction'),'sendScheduledTextMsgToChat');
- await save(editor().text,{retryNative:true});expect(schedule).toHaveBeenCalledOnce();expect(page.fixtureNativeItems.map((i:any)=>i.text)).toEqual(['Restart edit']);expect(state.scheduled).toHaveLength(0);
+ await save(editor().text,{requireNative:true});expect(schedule).toHaveBeenCalledOnce();expect(page.fixtureNativeItems.map((i:any)=>i.text)).toEqual(['Restart edit']);expect(state.scheduled).toHaveLength(0);
 });
 test.each(['save','delete'])('restart without a cancellation receipt restores the scheduled original for %s',async operation=>{
  const accepted=await restartCancelling(false);

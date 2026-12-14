@@ -45,12 +45,27 @@ test('native route previews recompute for content and offline status; saved nati
  s.schedule!.nativeAvailability.connected=false;draw(s);expect(host.textContent).toContain('WhatsApp isn’t connected.');expect(host.textContent).toContain('Sent by Companion · keep it running');
  s.schedule!.nativeAvailability.connected=true;s.schedule!.editor!.native=true;s.schedule!.editor!.jobId='550e8400-e29b-41d4-a716-446655440001';draw(s);expect(button('Send now')).toBeUndefined();
 });
+test('Schedule and Retry require WhatsApp when promised, only explicit fallback allows Companion',async()=>{
+ const s=status();
+ s.schedule!.nativeAvailability={account:true,healthy:true,chat:true,media:true,connected:true,count:0,min:600,max:1209600};
+ draw(s);
+ const click=async(label:string,requireNative:boolean)=>{
+   await act(async()=>button(label).click());
+   expect(actionSchema.parse(send.mock.calls.at(-1)![0])).toMatchObject({type:'scheduleSave',requireNative});
+ };
+ await click('Schedule',true);
+ Object.assign(s.schedule!.editor!,{nativeRefused:true,nativeError:'routeChanged',nativeRetry:true});
+ draw(s);
+ expect(host.textContent).toContain('Companion needs this computer to stay on.');
+ await click('Try again',true);
+ await click('Schedule with Companion',false);
+});
 test('native busy disables fields, close and Escape until the handoff completes',()=>{
  const s=status();s.schedule!.editor!.busy=true;draw(s);expect(button('Close').disabled).toBe(true);expect(host.querySelector('textarea')!.matches(':disabled')).toBe(true);expect(host.textContent).toContain('Scheduling…');
  act(()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));expect(send).not.toHaveBeenCalled();
 });
 test('native refusal is explicit, with Companion primary and conditional Try again',()=>{
- const s=status();s.schedule!.editor!.nativeError='WhatsApp didn’t accept it.';s.schedule!.editor!.nativeRefused=true;s.schedule!.editor!.nativeRetry=true;draw(s);expect(host.textContent).toContain('WhatsApp couldn’t schedule it');expect(button('Schedule with Companion')).toBeDefined();expect(button('Try again')).toBeDefined();
+ const s=status();s.schedule!.editor!.nativeError='refusedReason';s.schedule!.editor!.nativeRefused=true;s.schedule!.editor!.nativeRetry=true;draw(s);expect(host.textContent).toContain('WhatsApp couldn’t schedule it');expect(button('Schedule with Companion')).toBeDefined();expect(button('Try again')).toBeDefined();
  s.schedule!.editor!.nativeRetry=false;draw(s);expect(button('Try again')).toBeUndefined();
 });
 

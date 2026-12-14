@@ -7,6 +7,7 @@ import { decodeStickerTagFrames, tagImagesSchema } from './sticker-tag-images';
 import { applyStickerGroupAction } from '../core/sticker-groups';
 import { app, BrowserWindow, WebContentsView, ipcMain, session, protocol, dialog, shell, Menu, powerMonitor } from 'electron';
 import { join, resolve, isAbsolute } from 'node:path';
+import { writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
@@ -302,7 +303,11 @@ async function start() {
     const controlsX = shieldPanel?.x ?? (panel === 'chat' || schedulingRight ? width - panelWidth : rail);
     controls.setBounds(shieldExpanded ? { x: controlsX, y: 0, width: width - controlsX, height } : { x: controlsX, y: 0, width: panelWidth, height });
     if (scheduler?.queue.runtime.sending) controls.setBounds({ x: 0, y: 0, width, height });
-    else if (panel === 'schedule-compose' && !scheduler?.queue.runtime.editor?.jobId) controls.setBounds({ x: width - panelWidth - 16, y: Math.max(0, height - (scheduler?.queue.runtime.editor?.file ? 720 : 670)), width: panelWidth, height: Math.min(scheduler?.queue.runtime.editor?.file ? 640 : 570, height - 80) });
+    else if (panel === 'schedule-compose' && !scheduler?.queue.runtime.editor?.jobId) {
+      const editor = scheduler?.queue.runtime.editor;
+      const panelHeight = (editor?.file ? 640 : 570) + (editor?.nativeError ? 140 : 0);
+      controls.setBounds({ x: width - panelWidth - 16, y: Math.max(0, height - panelHeight - (editor?.file ? 80 : 100)), width: panelWidth, height: Math.min(panelHeight, height - 80) });
+    }
     else if (!panel && (scheduler?.queue.runtime.countdown || scheduler?.queue.runtime.notice)) controls.setBounds({ x: Math.max(rail, width - 560), y: height - 100, width: Math.min(544, width - rail), height: 80 });
     controls.setVisible(panel !== null || shieldPanel !== null || Boolean(scheduler?.queue.runtime.sending || scheduler?.queue.runtime.countdown || scheduler?.queue.runtime.notice));
     syncChrome();
@@ -1144,7 +1149,9 @@ async function start() {
     if (!win.isDestroyed()) win.close(); else destroyViews();
   };
   win.on('closed', () => { beginClosing(); destroyViews(); });
-  app.on('second-instance', showWindow);
+  app.on('second-instance', (_event, argv = []) => {
+    if (!argv.includes('--companion-background')) showWindow();
+  });
   app.on('activate', () => {
     // macOS activates once at launch. Later Dock clicks must work even while
     // the remote navigation is still pending.
@@ -1160,7 +1167,14 @@ async function start() {
   powerMonitor.on('resume', () => scheduler?.queue.wake());
   powerMonitor.on('unlock-screen', () => scheduler?.queue.wake());
   powerMonitor.on('shutdown', (event?: Electron.Event) => { event?.preventDefault(); closeWindow?.(); });
+  // The optional Linux launcher owns the other end. No renderer or page
+  // can request a session. Reopening the app revokes a background session.
+  const reportHidden = () => {
+    if (process.platform !== 'linux' || process.env.COMPANION_LAUNCHER_PID !== String(process.ppid)) return;
+    try { writeSync(5, win.isVisible() ? 'V' : 'H'); } catch { /* Launcher disconnected. */ }
+  };
   const recordVisibility = () => {
+    reportHidden();
     const visible = !win.isDestroyed() && win.isVisible() && !win.isMinimized();
     startupDiagnostics.record('visibility', { visible });
     if (!visible) { startupWatchdog.resetObservations(); scheduler?.pauseVoice(); }

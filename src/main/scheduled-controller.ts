@@ -217,17 +217,17 @@ export class ScheduledController {
           const nativeCopy=this.native.jobs.find(j=>j.id===old?.id);
           const hasNativeCopy=Boolean(nativeCopy?.nativeKind&&nativeCopy.native?.msgId&&['pending','failed'].includes(nativeCopy.state));
           const route=action.sendNow?{route:'local' as const}:scheduledRoute(e.voice?{kind:'voice'}:e.file,job.due,{...this.native.availability,count:Math.max(0,this.native.availability.count-(hasNativeCopy?1:0))});
-          if(action.retryNative&&route.route!=='native'){
-            e.nativeRefused=true;e.nativeError='WhatsApp scheduling isn’t available for this message.';e.nativeRetry=true;
+          if(action.requireNative&&route.route!=='native'){
+            e.nativeRefused=true;e.nativeError='routeChanged';e.nativeRetry=true;
             return true;
           }
-          const useNative=route.route==='native'&&(!e.nativeRefused||action.retryNative);
+          const useNative=route.route==='native'&&(!e.nativeRefused||action.requireNative);
           if(!useNative)this.queue.validateSave(job,Boolean(e.jobId)&&old?.route!=='native',action.sendNow,old?.route==='native'?old.id:undefined);
           if(useNative)this.native.validateIntent(job);
           if(old?.route==='native'){e.text=job.text;e.due=job.due;await this.native.remove(old,true,job);}
           if(useNative){
             const nativeJob=await this.native.schedule({...job,id:old?.id??job.id,fingerprint:this.native.fingerprint||job.fingerprint},job.file?this.files.grant(job.file):undefined);
-            if(nativeJob.state==='failed'&&!e.jobId){e.nativeError='WhatsApp didn’t accept it.';e.nativeRefused=true;e.nativeRetry=this.native.availability.count<30;e.nativeIntentId=nativeJob.id;return true;}
+            if(nativeJob.state==='failed'&&!e.jobId){e.nativeError='refusedReason';e.nativeRefused=true;e.nativeRetry=this.native.availability.count<30;e.nativeIntentId=nativeJob.id;return true;}
             if(!e.jobId){
               e.nativeRefused=false;delete e.nativeError;delete e.nativeIntentId;
               this.savedDraft={id:nativeJob.id,editor:{...e,busy:false,text:action.text,due:action.due},original:this.currentDraft};
