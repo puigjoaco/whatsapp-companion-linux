@@ -28,3 +28,21 @@ To opt in, create an empty file named `use-xwayland` inside `$XDG_CONFIG_HOME/Wh
 The launcher keeps Electron's default backend unless it sees both `WAYLAND_DISPLAY` and a local `DISPLAY` such as `:0`. When the control command starts Companion through systemd, these variables come from the systemd user manager's environment.
 
 A window that starts hidden may still advance as slowly as one frame per second. Check the actual outgoing items before considering a job complete. Closing an editor does not confirm delivery.
+
+### Check an existing hidden session
+
+A trusted client can run this optional diagnostic with its existing page-level CDP session for the remote view. It needs no installation or restart. The example assumes a Node REPL started at the repository root. In a script, use a path relative to the script file.
+
+```js
+const { sampleRendering } = await import('./linux/session/rendering.mjs');
+const sample = await sampleRendering(cdp);
+```
+
+The sample runs in an isolated world for five seconds. It reads the viewport and animation timing without taking screenshots, changing emulation or editing the page. It leaves the connection with the caller. A disconnect, evaluation error or eight-second client timeout makes the result inconclusive.
+
+- `width` and `height` are the page's inner dimensions at the end of the sample. An override can mask a 1 × 1 viewport.
+- `frames` counts `requestAnimationFrame` callbacks. `lastFrameAgeMs` measures time since the last callback, or is null if none ran.
+- `compared` counts animations running on the document timeline at the start that still had a numeric time at the end. `changed` counts how many of those same objects changed time. If `compared` is zero, animation progress is unknown.
+- Compare the document timeline's `timelineMs` with the timer's `elapsedMs`. Zero callbacks with a frozen timeline and unchanged animation times indicate a stall during the sample. Animation time can also advance with zero callbacks. Neither signal proves that an update was painted or that a document went out. Never retry a send based on this sample.
+
+In a hidden Wayland fixture, a pending 1 × 1 screenshot clip of the remote view left the page at that size when the metrics override was cleared. The frame stall preceded the clip. Without that capture, clearing the same override restored the original dimensions while callbacks stayed stalled. Reconnecting and changing dimensions did not reliably restore animation. Avoid screenshots, emulation changes, resizing, reloading or forcing animations during diagnosis.
