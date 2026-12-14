@@ -26,7 +26,7 @@ function createController(){
 beforeEach(async()=>{
  createPage();state=initialState();state.global.scheduledSend=true;directory=await mkdtemp(join(tmpdir(),'native-controller-'));panel=null;snapshot={...emptySnapshot,name:'Alex',conversationOpen:true,draft:''};createController();
 });
-afterEach(async()=>{controller.close();dom.window.close();await rm(directory,{recursive:true,force:true});});
+afterEach(async()=>{vi.restoreAllMocks();controller.close();dom.window.close();await rm(directory,{recursive:true,force:true});});
 test('controller chooses native text and Undo removes it before restoring text',async()=>{await controller.openEditor();await save();expect(state.scheduled).toHaveLength(0);expect(controller.jobs).toHaveLength(1);expect(controller.jobs[0].route).toBe('native');expect(controller.runtime.notice?.text).toContain('Scheduled in WhatsApp');await controller.action({type:'scheduleJob',id:controller.jobs[0].id,operation:'undo'});expect(page.fixtureNativeItems).toHaveLength(0);expect(snapshot.draft).toBe('Native controller text');});
 test('losing WhatsApp on save keeps the draft out of both queues until explicit fallback',async()=>{
  await controller.openEditor();
@@ -148,13 +148,68 @@ test('late cancellation retains the edited intent and a later Save finishes exac
 });
 async function restartCancelling(removed:boolean,prepare=()=>{}){
  await controller.openEditor();await save();const accepted=controller.jobs[0],items=structuredClone(page.fixtureNativeItems);
- const intent=controller.native.validateIntent({...accepted,text:'Restart edit'});intent.native={nonce:randomUUID(),baseline:[],msgId:accepted.native!.msgId,settled:false,cancelling:true};
+ const intent=controller.native.validateIntent({...accepted,text:'Restart edit',due:accepted.due+3600000});intent.native={nonce:randomUUID(),baseline:[],msgId:accepted.native!.msgId,settled:false,cancelling:true};
  state=structuredClone({...state,scheduled:[intent]});controller.close();dom.window.close();createPage();page.fixtureNativeItems=removed?[]:items;prepare();createController();
  await controller.native.refresh();return accepted;
 }
+test.each(['on restart','on the next refresh'])('delivery while Companion was closed prevents a second schedule when found %s',async timing=>{
+ const accepted=await restartCancelling(false,()=>{
+  const original=page.fixtureNativeItems[0];
+  vi.spyOn(Date,'now').mockReturnValue(original.scheduledTimestampS*1000+300000);
+  page.Date.now=Date.now;
+  page.fixtureNativeDeliver(original.msgId);
+  if(timing==='on the next refresh')vi.spyOn(page.require('WAWebCollections').Msg,'get').mockReturnValueOnce(undefined);
+ });
+ if(timing==='on the next refresh'){
+  expect(state.scheduled[0].reason).toContain('Check the chat');
+  await controller.native.refresh();
+ }
+ expect(state.scheduled).toEqual([]);
+ // Only the edited text survived restart. Never show that unsent text as Sent.
+ expect(controller.jobs).toEqual([]);
+ await expect(controller.openEditor(accepted.id)).rejects.toThrow('cannot be edited');
+ expect(page.fixtureNativeItems).toEqual([]);expect(page.fixtureScheduledSent).toEqual([]);
+});
+test.each(['opening','editing'])('late delivery while %s a recovered edit reports the original as sent',async timing=>{
+ const accepted=await restartCancelling(true);
+ if(timing==='editing')await controller.openEditor(accepted.id);
+ const msgId=accepted.native!.msgId;
+ page.fixtureNativeItems.push({msgId,chatId:accepted.destination.wid,text:accepted.text});
+ page.fixtureNativeDeliver(msgId);
+ if(timing==='opening')await expect(controller.openEditor(accepted.id)).rejects.toThrow('already sent');
+ else {
+  await controller.native.refresh();
+  expect(editor().originalSent).toBe(true);
+  await expect(save('Stale edit')).rejects.toThrow('already sent');
+ }
+ expect(controller.jobs).toEqual([]);expect(state.scheduled).toEqual([]);expect(page.fixtureNativeItems).toEqual([]);
+});
+test('a recovered edit cannot replace the original if it turns up again in an unloaded chat',async()=>{
+ const accepted=await restartCancelling(true);
+ await controller.openEditor(accepted.id);
+ const store=page.require('WAWebSchemaScheduledMsgRevealKey');
+ vi.spyOn(store,'getScheduledMsgRevealKeyTable').mockReturnValue({all:async()=>[{msgId:accepted.native!.msgId}]});
+ await expect(save('Unsafe local edit',{due:Date.now()+300000})).rejects.toThrow('Waiting for WhatsApp');
+ expect(state.scheduled).toEqual([expect.objectContaining({route:'native',text:'Restart edit'})]);
+});
+test.each([true,false])('a dropped edit frees only unreferenced files (shared with original: %s)',async shared=>{
+ await controller.openEditor();
+ if(shared)await controller.attach(Uint8Array.of(1,2,3),'photo.png','image/png',editor().nonce);
+ await save();
+ const original=controller.jobs[0];
+ const file=original.file??await controller.files.copyBytes(Uint8Array.of(1,2,3),'edit.png','image/png');
+ const intent=controller.native.validateIntent({...original,file});
+ intent.native={nonce:randomUUID(),baseline:[],msgId:original.native!.msgId,cancelling:true};
+ state.scheduled=[intent];
+ await controller.native.refresh();
+ expect(state.scheduled).toEqual([]);
+ const exists=()=>readdirSync(join(directory,'scheduled')).some(name=>name.startsWith(file.id));
+ if(shared){expect(controller.jobs[0].file?.id).toBe(file.id);expect(exists()).toBe(true);}
+ else await vi.waitFor(()=>expect(exists()).toBe(false));
+});
 test('restart without a cancellation receipt recovers the removed original and Save schedules the edit once',async()=>{
  const accepted=await restartCancelling(true);
- expect(state.scheduled).toEqual([expect.objectContaining({id:accepted.id,text:'Restart edit',state:'failed',reason:'Removed from WhatsApp. Save to finish scheduling.',native:{nonce:expect.any(String),baseline:[],settled:true,neverInvoked:true}})]);
+ expect(state.scheduled).toEqual([expect.objectContaining({id:accepted.id,text:'Restart edit',state:'failed',reason:expect.stringContaining('Check the chat'),native:expect.objectContaining({msgId:accepted.native!.msgId,settled:true,neverInvoked:true})})]);
  await controller.native.refresh(accepted.destination);expect(page.fixtureNativeItems).toHaveLength(0);
  await controller.openEditor(accepted.id);const schedule=vi.spyOn(page.require('WAWebSendScheduledMsgAction'),'sendScheduledTextMsgToChat');
  await save(editor().text,{requireNative:true});expect(schedule).toHaveBeenCalledOnce();expect(page.fixtureNativeItems.map((i:any)=>i.text)).toEqual(['Restart edit']);expect(state.scheduled).toHaveLength(0);

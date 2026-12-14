@@ -65,7 +65,17 @@ export class ScheduledController {
         return parsed.outcome === 'not-sent' && Date.now() >= expires ? { ...parsed, code: 'expired' } : parsed;
       }
     });
-    this.native=new NativeScheduled({read:()=>host.store.state,update:change=>this.update(change),durable:()=>!host.store.durabilityWarning,execute:script=>host.execute(script),enabled:()=>this.queue.enabled(),connected:()=>host.ready(),blocked:()=>host.blocked(),publish:()=>host.publish(),removeFile:job=>{if(!host.store.durabilityWarning)void this.files.remove(job.file);},fatal:()=>this.queue.disable('Scheduled messages paused after an account warning or logout.')});
+    this.native=new NativeScheduled({read:()=>host.store.state,update:change=>this.update(change),durable:()=>!host.store.durabilityWarning,execute:script=>host.execute(script),enabled:()=>this.queue.enabled(),connected:()=>host.ready(),blocked:()=>host.blocked(),publish:()=>{
+      const editor=this.queue.runtime.editor;
+      if(editor?.jobId&&this.native.originalSent(editor.jobId))editor.originalSent=true;
+      host.publish();
+    },removeFile:job=>{
+      const file=job.file;
+      if(!file||host.store.durabilityWarning||this.stored(file))return;
+      if(job.native?.cancelling&&(this.queue.runtime.editor?.file?.id===file.id||this.savedDraft?.editor.file?.id===file.id||
+        [...this.drafts.values()].some(d=>d.editor.file?.id===file.id)||[...this.voices.drafts.values()].some(d=>d.file?.id===file.id)))return;
+      void this.files.remove(file);
+    },fatal:()=>this.queue.disable('Scheduled messages paused after an account warning or logout.')});
   }
   private pollNative = async () => {
     if(this.closed)return;
@@ -124,7 +134,7 @@ export class ScheduledController {
     if (id) {
       const job = this.jobs.find(j => j.id === id);
       if (!job || ['attempting','sent'].includes(job.state)) throw new Error('This message cannot be edited.');
-      if(job.route==='native'){await this.native.refresh(job.destination);if(!this.native.availability.connected)throw Error('Needs WhatsApp connected');if((job as {editable?:boolean}).editable===false)throw Error('Edit it on your phone');}
+      if(job.route==='native'){await this.native.refresh(job.destination);if(this.native.originalSent(id))throw Error('WhatsApp already sent the original message.');if(!this.native.availability.connected)throw Error('Needs WhatsApp connected');if((job as {editable?:boolean}).editable===false)throw Error('Edit it on your phone');}
       else this.queue.hold(id, true);
       this.queue.runtime.editor = { nonce: randomUUID(), destination: job.destination, fingerprint: job.fingerprint, text: job.text, file: job.file, due: job.due, jobId: id, native:job.route==='native', nativeRefused:job.route==='native'&&job.state==='failed' };
     } else {
@@ -212,7 +222,7 @@ export class ScheduledController {
         e.busy=true; this.host.publish();
         try {
           await this.native.refresh(e.destination);
-          if(e.native&&e.jobId){const current=this.jobs.find(j=>j.id===e.jobId);if(current?.state==='sent'){e.deliveredAt=current.sentAt;throw Error('WhatsApp already sent this message. Your changes weren’t saved.');}if(!current)throw Error('This scheduled message was removed in WhatsApp. Your changes weren’t saved.');if('editable' in current&&current.editable===false)throw Error('Edit it on your phone');}
+          if(e.native&&e.jobId){const current=this.jobs.find(j=>j.id===e.jobId);if(e.originalSent||current?.state==='sent'){e.deliveredAt=current?.sentAt;throw Error('WhatsApp already sent this message. Your changes weren’t saved.');}if(!current)throw Error('This scheduled message was removed in WhatsApp. Your changes weren’t saved.');if('editable' in current&&current.editable===false)throw Error('Edit it on your phone');}
           if(action.sendNow&&old?.route==='native')throw Error('WhatsApp items cannot be sent now.');
           const nativeCopy=this.native.jobs.find(j=>j.id===old?.id);
           const hasNativeCopy=Boolean(nativeCopy?.nativeKind&&nativeCopy.native?.msgId&&['pending','failed'].includes(nativeCopy.state));

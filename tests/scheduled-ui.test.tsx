@@ -84,3 +84,11 @@ test('offline native recovery buttons prioritize the connection tooltip',()=>{
  const s=status();s.panel='scheduled';s.schedule!.connected=false;s.schedule!.nativeJobs=[{id:'550e8400-e29b-41d4-a716-446655440001',route:'native',state:'failed',destination:s.schedule!.editor!.destination,text:'Failed native',due:Date.now()+3600000,createdAt:Date.now(),fingerprint:'scheduled-local-v1|1.2.3',editable:false}];
  act(()=>root.render(<ScheduledList status={s} act={send}/>));for(const label of ['Try again','Schedule with Companion']){expect(button(label).disabled).toBe(true);expect(button(label).title).toBe('Needs WhatsApp connected');}
 });
+
+test('a lost cancellation receipt warns about possible delivery in the list and editor',()=>{
+ const s=status(),e=s.schedule!.editor!,reason='The original may have been sent. Check the chat before scheduling again.';
+ s.panel='scheduled';s.schedule!.connected=true;e.jobId=e.nonce;e.native=true;
+ s.schedule!.nativeJobs=[{...e,id:e.nonce,due:e.due!,createdAt:Date.now(),route:'native',state:'failed',reason,native:{nonce:e.nonce,baseline:[],cancelling:true,neverInvoked:true,msgId:'original'}}];
+ act(()=>root.render(<ScheduledList status={s} act={send}/>));expect(host.textContent).toContain(reason);
+ draw(s);expect(host.textContent).toContain(reason);
+});

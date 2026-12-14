@@ -26,6 +26,7 @@ export const nativeLabels = {
   companionTooltip:['Sent by Companion from this computer','Lo envía Companion desde este computador'],
   whatsappTooltip:['Sent by WhatsApp','Lo envía WhatsApp'],
   delete:['Delete this scheduled message? It’s removed from WhatsApp too.','¿Eliminar este mensaje programado? También se quita de WhatsApp.'],
+  originalSent:['WhatsApp already sent the original message. Your changes weren’t saved.','WhatsApp ya envió el mensaje original. No se guardaron tus cambios.'],
   delivered:['WhatsApp already sent this at {time}. Your changes weren’t saved.','WhatsApp ya lo envió a las {time}. Tus cambios no se guardaron.'],
   phone:['Edit it on your phone','Edítalo en tu teléfono'],
   needsConnection:['Needs WhatsApp connected','Requiere WhatsApp conectado'],
