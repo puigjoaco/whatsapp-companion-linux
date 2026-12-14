@@ -34,7 +34,7 @@ export async function runTrayDesktop() {
     const fixturePage = async () => (await app.windows()).find(page => page.url().split('#')[0].endsWith('/fixture.html'));
     await expect.poll(fixturePage, { timeout: 15000 }).not.toBeUndefined();
     const remote = await fixturePage();
-    // A hidden window paints no frames, so poll the DOM rather than Playwright visibility.
+    // Hidden windows can stall animation frames. Check readiness independently.
     await expect.poll(() => remote.evaluate(() => Boolean(document.querySelector('#pane-side'))), { timeout: 15000 }).toBe(true);
     const records = async () => {
       try { return (await readFile(join(dataDirectory, 'diagnostics/startup.log'), 'utf8')).trim().split('\n').map(line => JSON.parse(line)); }
@@ -104,6 +104,26 @@ export async function runTrayDesktop() {
       return { visible: win.isVisible(), remoteAlive: !remote.isDestroyed(), throttled: remote.getBackgroundThrottling() };
     })).toEqual({ visible: false, remoteAlive: true, throttled: false });
     expect(await remote.evaluate(() => window.notificationReloadSentinel)).toBe('same document');
+    if (process.platform === 'linux' && await app.evaluate(({ app }) => app.commandLine.getSwitchValue('ozone-platform')) === 'x11') {
+      // Check the X11 backend after closing to the tray. An empty rAF loop
+      // can keep running even when DOM updates stall after a few frames.
+      const steps = await remote.evaluate(() => new Promise(resolve => {
+        const label = document.createElement('div');
+        label.style.cssText = 'position:fixed;top:0;left:0;z-index:100';
+        document.body.append(label);
+        let count = 0, frame;
+        const finish = () => { clearTimeout(timer); cancelAnimationFrame(frame); label.remove(); resolve(count); };
+        const timer = setTimeout(finish, 15000);
+        const advance = () => {
+          label.textContent = `Document ${++count}`;
+          if (count === 7) finish();
+          else frame = requestAnimationFrame(advance);
+        };
+        frame = requestAnimationFrame(advance);
+      }));
+      expect(steps).toBe(7);
+      console.log('PASS the X11 renderer advances seven DOM updates after closing to the tray');
+    }
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children[0].webContents.focus());
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible())).toBe(false);
     // Select another fixture chat without creating an OS notification or sending a message.

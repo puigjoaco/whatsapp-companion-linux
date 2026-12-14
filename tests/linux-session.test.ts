@@ -6,6 +6,29 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
+test.skipIf(process.platform !== 'linux')('only opt in to XWayland on a local display, for both tray and menu launches', async () => {
+  const dir = await mkdtemp('/tmp/wa-session-');
+  try {
+    const app = join(dir, 'whatsapp-companion');
+    await build({ entryPoints:['linux/session/launcher.mjs'], outfile:app, platform:'node', bundle:true, format:'cjs' });
+    await mkdir(join(dir, 'app'));
+    await writeFile(join(dir,'app','whatsapp-companion'), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode:0o700 });
+    const launch = async (display: string, ...args: string[]) => {
+      const env = { ...process.env, HOME:dir, XDG_CONFIG_HOME:dir, XDG_RUNTIME_DIR:dir, WAYLAND_DISPLAY:'wayland-test', DISPLAY:display };
+      const { stdout } = await promisify(execFile)(process.execPath, [app, ...args], { env });
+      return stdout.trim().split('\n');
+    };
+    const hidden = ['--remote-debugging-pipe', '--hidden', '--companion-background'];
+    expect(await launch(':1', '--hidden', '--ozone-platform=x11')).toEqual(hidden);
+    await mkdir(join(dir, 'WhatsApp Companion'));
+    await writeFile(join(dir, 'WhatsApp Companion', 'use-xwayland'), '');
+    expect(await launch(':1', '--hidden')).toEqual([...hidden, '--ozone-platform=x11']);
+    expect(await launch(':1.0')).toEqual(['--remote-debugging-pipe', '--ozone-platform=x11']);
+    expect(await launch('', '--hidden')).toEqual(hidden);
+    expect(await launch('localhost:10.0', '--hidden')).toEqual(hidden);
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
 test.skipIf(process.platform !== 'linux')('private pipe sessions keep the same hidden app and disconnect when shown', async () => {
   // CI puts TMPDIR on a noexec tmpfs. This fake executable needs an executable directory.
   const dir = await mkdtemp('/tmp/wa-session-');

@@ -1,8 +1,9 @@
 #!/usr/bin/node
 import { spawn, execFileSync } from 'node:child_process';
 import { createServer, createConnection } from 'node:net';
+import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { lstatSync, readlinkSync, realpathSync, unlinkSync } from 'node:fs';
+import { existsSync, lstatSync, readlinkSync, realpathSync, unlinkSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromiumPipe, listen } from './debug.mjs';
 
@@ -11,10 +12,15 @@ const dir = lstatSync(runtime);
 if (!dir.isDirectory() || dir.uid !== process.getuid() || (dir.mode & 0o077)) throw Error('Private runtime directory required');
 const socket = join(runtime, 'whatsapp-companion.sock');
 const launcher = join(dirname(process.argv[1]), 'whatsapp-companion');
+const profile = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'WhatsApp Companion');
 const args = process.argv.slice(2);
 
 function launch(executable, argv) {
   if (argv.includes('--hidden')) argv.push('--companion-background');
+  // On Wayland a window returned to the tray can stop producing animation
+  // frames. The backend is fixed at launch, before a job can request access.
+  if (process.env.WAYLAND_DISPLAY && /^:\d+(?:\.\d+)?$/.test(process.env.DISPLAY)
+      && existsSync(join(profile, 'use-xwayland'))) argv.push('--ozone-platform=x11');
   const child = spawn(executable, ['--remote-debugging-pipe', ...argv], {
     env: { ...process.env, APPDIR:dirname(executable), APPIMAGE:launcher, COMPANION_LAUNCHER_PID:String(process.pid) },
     stdio: ['ignore', 'inherit', 'inherit', 'pipe', 'pipe', 'pipe']
@@ -138,9 +144,8 @@ async function ctl([action, value]) {
   if (action === 'restart' && running) await command('stop');
   if (!running || action === 'restart') {
     // Never open a second instance over an older, unmanaged user session.
-    const config = process.env.XDG_CONFIG_HOME || join(process.env.HOME,'.config');
     try {
-      const lock = readlinkSync(join(config,'WhatsApp Companion','SingletonLock'));
+      const lock = readlinkSync(join(profile,'SingletonLock'));
       process.kill(Number(lock.slice(lock.lastIndexOf('-')+1)),0);
       throw Error('Another Companion instance is running');
     } catch (error) { if (!['ENOENT','ESRCH'].includes(error.code)) throw error; }
