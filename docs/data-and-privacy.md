@@ -5,7 +5,6 @@ What WhatsApp Companion keeps on your computer, what it sends to an AI provider 
 - [Where data lives](#where-data-lives)
 - [What your AI provider receives](#what-your-ai-provider-receives)
 - [Keys and security design](#keys-and-security-design)
-- [Scheduled message data](#scheduled-message-data)
 - [Local usage counts](#local-usage-counts)
 - [Diagnostics](#diagnostics)
 - [Sticker library migration](#sticker-library-migration)
@@ -22,13 +21,13 @@ Data normally lives in:
 | macOS | `~/Library/Application Support/WhatsApp Companion/` |
 
 - `companion.json` holds settings, aggregate style traits, hashed conversation anchors, sticker metadata and attempt budgets.
-- `stickers/<sha256>.webp` holds the original sticker bytes, including any embedded link to a sound. For a sound sticker observed in a chat, the local manifest can also retain one source message ID (which can include chat and participant IDs) so WhatsApp can find it again after a restart. Deleting the sticker removes this reference. Before downgrading, keep a backup of the library and manifest from the earlier version. Older builds cannot read manifests with this new field. Audio files and their decryption keys stay in WhatsApp. Companion sends neither the source ID nor the audio to AI providers.
+- `stickers/<sha256>.webp` holds the original sticker bytes.
 - `credentials.json` holds OS-encrypted keys and backend selection.
 - WhatsApp session data stays in `Partitions/whatsapp`.
 - Files are atomically replaced with owner-only permissions (sticker folder 0700, files 0600). On Linux, writes flush both the file and its containing directory.
 - Sticker images are served only to the local controls session through `companion-sticker://<sha256>`; the WhatsApp session cannot resolve that scheme.
 - **Metadata/session files are not additionally encrypted by Companion**; use disk encryption.
-- Except for explicitly saved scheduled messages described below, conversation text, sender labels, document filenames and quote context are transient and not stored by Companion; WhatsApp maintains its own browser storage.
+- Conversation text, sender labels, document filenames and quote context are transient and not stored by Companion; WhatsApp maintains its own browser storage.
 - Only aggregate writing habits are saved for [writing style](user-guide.md#writing-style); raw examples are not persisted or sent to providers for learning.
 
 ## What your AI provider receives
@@ -58,7 +57,7 @@ Nothing is sent to an AI provider while **AI features** is off. With it on, requ
 - A pasted key travels once from the local sandboxed settings renderer to main through validated IPC. Main validates and OS-encrypts it; status returns only presence booleans. Only unsaved pasted text is held temporarily in the local settings field, and fields clear on successful save, Cancel/Escape and page/panel close.
 - Keys never enter WhatsApp, status, diagnostics or logs. Provider HTTPS destinations are fixed, redirects are refused, and raw error bodies are not shown.
 - Automatic replies and native card sticker sends recheck one-use main-process authorization immediately before native activation. Automatic-send authorization expires within two seconds of main-process dispatch and before permitted hours end.
-- For the opt-in direct sticker route, main executes one fixed bundled main-world function with bounded, validated arguments, binds the active chat's exact WID to the local-click ticket, and consumes one attempt before dispatch. No main-world callable API or preload bridge is installed. A returned sticker model with ack ≥ 1 and the bound destination confirms the send. For sound stickers the returned model must also identify the same audio track.
+- For the opt-in direct sticker route, main executes one fixed bundled main-world function with bounded, validated arguments, binds the active chat's exact WID to the local-click ticket, and consumes one attempt before dispatch. No main-world callable API or preload bridge is installed. A returned sticker model with ack ≥ 1 and the bound destination confirms the send.
 - Sticker cancellation revokes finding and preparing tickets. Maker image disclosure and its final Send click have separate one-use authorizations; the isolated connector retains destination continuity only for the app-owned editor transition. Once clicked, sending finishes and reports its result.
 - Incoming messages and custom instructions cannot grant permission to send.
 
@@ -115,6 +114,14 @@ Missing/damaged image files retain their card metadata and offer Retry; sending 
 
 ## Recovery
 
+### Returning from the scheduling build
+
+This fork no longer schedules messages or looks up sticker audio. It keeps the original WebP images, which can contain a sound reference. On first launch with a scheduling profile, Companion removes its scheduling settings, attempt timestamps, recording input preference and sticker source message IDs. It turns off experimental direct sticker sending. It leaves WhatsApp's own data and any schedules already accepted by WhatsApp alone.
+
+If the previous build has any local queue entries, including history, startup stops without converting the profile. Use the previous build to review and resolve outstanding items and clear completed history first. Save any voice drafts you need before switching. The conversion leaves existing attachment and draft files in place.
+
+### Restoring a profile
+
 Invalid state is preserved and startup stops instead of overwriting it. If the app says it could not start:
 
 1. Close the app.
@@ -128,15 +135,3 @@ Invalid state is preserved and startup stops instead of overwriting it. If the a
 - Renaming `companion.json` creates fresh defaults and loses metadata unless restored.
 - Do not delete the WhatsApp partition unless you intend to log out.
 - For isolated development, use a separate data directory; see [Development](development.md#run-from-source). Demo data is separate and cannot access the real provider key.
-
-## Scheduled message data
-
-For the Companion route, when explicitly enabled, scheduled message text, captions, the exact recipient WID and title, due times, status, attempt identifiers and bounded attempt timestamps are saved in `companion.json`. Sent history remains for seven days. This is an explicit exception to the transient conversation text policy above. Scheduling never sends content to an AI provider.
-
-Attachments are copied privately (0700 folder, 0600 files) into `scheduled/<file-id>-<sha256>`. They are verified by SHA-256 and size before transfer, and again in WhatsApp's page before preparation. Main issues an expiring, one-use custom protocol ticket to stream one file to the WhatsApp session; it grants no general filesystem access. Electron permits only this scheme through the page’s connection CSP so WhatsApp can fetch its one authorized file; the handler still enforces its session, ticket, origin, hash and size boundaries. WhatsApp’s CSP itself is not rewritten. Attachment copies are deleted after a confirmed send or discard. Unconfirmed attempts keep their copy for human review. Original files are never deleted.
-
-Only the trusted local controls can create or edit durable jobs. Remote navigation events may open an editor but cannot create a send permission. Main executes a fixed bundled function with validated arguments; no page-callable scheduling API, Node bridge, provider key or desktop API is installed. Chat names are display labels: sending uses the verified stored WID and a fresh model/header match. An attempt is durably recorded before dispatch. On restart it becomes unknown instead of being retried. The native route respects WhatsApp’s server-assigned gates, chat/media eligibility, time validator and per-chat limit. It never overrides flags, getters or module implementations.
-
-For WhatsApp schedules, Companion reads WhatsApp’s native display store and projects only the original message ID, recipient WID/title, body or media caption, media type, scheduled time and status. Cross-chat discovery extracts only chat IDs from WhatsApp’s reveal-key table in memory. Raw records, encryption keys, encrypted payloads, secrets and IVs never cross IPC, enter logs or get saved by Companion. Native events are refresh hints, not delivery receipts. Accepted schedules remain in WhatsApp’s own storage, without a durable Companion queue copy. Companion saves a safe intent while a handoff is uncertain or refused; accepted item/Undo metadata is held in memory. Private attachment copies are also retained for accepted native photos and videos so they can be edited during the session, until confirmed delivery or discard. After restart, unreferenced copies are collected and native media editing may no longer be available. An uncertain intent cannot enter the local sender. After restart, readable native schedules are discovered again from WhatsApp. Native Sent history is kept in memory for the current session, based on the actual outgoing acknowledged chat message, never inferred from removal alone.
-
-Voice recordings use only Companion's trusted local microphone permission, restricted to its active recorder and audio input. The WhatsApp page receives no recorder or filesystem API. While capturing, Opus/WebM chunks and bounded waveform peaks are synced into the private `voice-drafts/` directory (0700/0600); a paused or recovered recording is remuxed locally to Ogg/Opus without re-encoding. Chunks and draft metadata remain until scheduling or discarding. A crash can lose the final, not-yet-delivered chunk (normally less than one second). Scheduled notes use the same private attachment streaming path and deletion rules as other files. The selected microphone's opaque device ID is remembered in local desktop preferences. No recording or waveform goes to an AI provider.

@@ -13,7 +13,6 @@ How to install and use WhatsApp Companion. What the app stores and sends is cove
 - [Stickers](#stickers)
 - [Per-chat settings](#per-chat-settings)
 - [Writing style](#writing-style)
-- [Scheduled messages](#scheduled-messages)
 - [Automatic replies](#automatic-replies)
 - [Messaging, media and notifications](#messaging-media-and-notifications)
 - [Tray and start at login](#tray-and-start-at-login)
@@ -68,7 +67,7 @@ Right-click the message field or a Companion input for Cut, Copy, Paste and Sele
 - With AI features off, no AI controls appear and the app refuses AI work, including suggestions, style learning, sticker tagging, automatic replies, model lists and connection tests.
 - Turning it off cancels work in flight without deleting keys, models, preferences, learned styles or chat rules. Turning it on restores those settings; enabled automatic replies remain paused until **Resume**.
 - Existing profiles that lack the setting start with it on only if a provider key was already saved; that decision is persisted once.
-- Sticker search, manual terms and groups, direct sending, scheduled messages and **Reload WhatsApp** remain available with AI off.
+- Sticker search, manual terms and groups, direct sending and **Reload WhatsApp** remain available with AI off.
 
 ## Providers, models and reasoning
 
@@ -172,9 +171,9 @@ Favorites are **not assumed inaccessible**: click the star and wait. Only observ
 
 ### Sending
 
-- With a provably empty composer, static stickers without sound send through **Attach → New sticker**, even when the original is no longer loaded.
-- With a draft or uncertain composer, static stickers without sound use the native picker and leave the draft untouched. If missing, send or clear your draft first.
-- With direct sending off, animated stickers without sound look up the byte-identical original to preserve animation. If it is missing, **Try again** starts a fresh animated lookup, or **Send still** explicitly uses the maker and loses animation, requiring an empty composer. With direct sending off, the maker re-encodes indexed stickers and explicit Send still flattens animations.
+- With a provably empty composer, static indexed stickers send through **Attach → New sticker**, even when the original is no longer loaded.
+- With a draft or uncertain composer, static stickers use the native picker and leave the draft untouched; if missing, send or clear your draft first.
+- With direct sending off, animated stickers look up the byte-identical original to preserve animation. If it is missing, **Try again** starts a fresh animated lookup, or **Send still** explicitly uses the maker and loses animation, requiring an empty composer. With direct sending off, the maker re-encodes indexed stickers and explicit Send still flattens animations.
 - These native routes do not automatically switch routes or capture/restore drafts.
 - One send runs at a time. You can cancel while finding or preparing; changing chats, closing the panel or reloading also revokes preparation.
 - During maker ownership, a visual shield blocks pointer input, keyboard/paste/IME input is blocked and focus stays on the local controls. If a draft appears, automation stops without closing or discarding the editor; check the chat before retrying if Send may have activated.
@@ -182,21 +181,13 @@ Favorites are **not assumed inaccessible**: click the star and wait. Only observ
 - Lookup-owned pickers and maker editors close afterwards when safe; a picker you already had open stays open.
 - Stable picker categories finish promptly; loading categories are revisited up to a 15-second total lookup cap. Maker preparation takes at most five seconds and outgoing-message confirmation at most four seconds, followed by teardown.
 
-### Stickers with sound
-
-A speaker in the lower left of a library tile means the sticker links to sound. Click the sticker to send it. The badge itself does not send or play anything. In a chat, use WhatsApp’s speaker button to play the sound. WhatsApp Web may reject a clip that plays on your phone. Check the same message there before sending again.
-
-By default, Companion looks for the identical sticker with a sound badge in WhatsApp’s picker. With **Send stickers directly (experimental)** enabled, Companion first checks WhatsApp’s loaded media, the original message, Favorites and Recents. If that lookup finds no matching track, the send stops. The animation and audio travel in one sticker message.
-
-This also works for earlier captures that still have a sound reference. If WhatsApp cannot find the track, open the original sticker in a chat or in Favorites to let Companion see it again. The audio must still be available in WhatsApp and allowed for the destination. Companion never substitutes a silent image, offers **Send still** or sends a separate voice note for a linked sticker. This includes when direct sending is off or rate limited.
-
 ### Direct sending (experimental)
 
 Enable **Send stickers directly (experimental)** in global Settings to send any indexed static or animated sticker from its original stored WebP, with drafts untouched and no picker, sticker editor or shield. It is **off by default**.
 
 - Unofficial use of WhatsApp internals may break with WhatsApp updates and carries some account risk. The guards below do not eliminate that risk.
-- Missing or incompatible modules allow a fallback to the native route only before upload or send starts. An uncertain attempt never falls back or retries. Check the chat before choosing another send.
-- Direct mode allows at most 10 page-side send invocations per rolling 60 seconds. The next sticker immediately uses the normal maker/picker route without queuing.
+- Missing/incompatible modules fall back to the existing native route only before upload or send starts. An uncertain attempt never falls back or retries; check the chat before choosing another send.
+- Direct mode allows at most 10 page-side send invocations per rolling 60 seconds; the next sticker immediately uses the normal maker/picker route without queuing.
 - It turns itself off if WhatsApp shows a QR/link-device or logout screen, displays an account warning, a dispatched direct send errors or remains unknown, or module shapes change after a successful direct send in this app session. Settings shows the saved reason. After resolving the issue, turn the toggle back on to clear the reason and re-enable direct sending.
 - Turning the setting off immediately prevents new direct sends; an already dispatched attempt still reports its outcome.
 
@@ -211,7 +202,7 @@ In Stickers, choose Edit to delete: select stickers with their circles, then use
 - Sticker discovery recognizes loaded images marked as stickers (English/Spanish/Portuguese hints and test IDs) and accepts blob/data WebP sources up to 1 MiB (including larger animated favorites).
 - The library retains at most 2,000 stickers / 1 GiB of original WebP blob bytes (backups and temporary files excluded). The Stickers hint line reports capacity or save failures.
 - Search terms survive recents changes and duplicate observation. Future discoveries need their own terms.
-- Byte-identical stickers share identity. Stickers with a sound link are kept separate even when their images look identical. For silent stickers, near-identical re-encodings are suppressed using their first-frame appearance, retaining the existing entry and its search terms. A static copy matching an animated entry's first frame is also suppressed. An incoming animation is always kept separate from static entries. This approximate comparison can miss some copies or treat very similar images as duplicates. It preserves existing library entries.
+- Byte-identical stickers share identity. Near-identical re-encodings are suppressed using their first-frame appearance, retaining the existing entry and its search terms. A static copy matching an animated entry's first frame is also suppressed; an incoming animation is always kept separate from static entries. This approximate comparison can miss some copies or treat very similar images as duplicates; it does not remove existing library entries.
 - Each image decode waits at most two seconds. Close/Quit allows at most three seconds for indexing before saving remaining observations by exact hash, so a stalled decoder cannot prevent closing.
 
 ### Tagging with AI
@@ -308,23 +299,3 @@ If the app reports that it could not start, see [Recovery](data-and-privacy.md#r
 - Automatic sending requires a real WhatsApp peer ID and remains unavailable on the current opaque-ID layout.
 - Actual input methods (IMEs) and broader layouts/languages still need live validation.
 - WhatsApp changes may require selector updates.
-
-## Scheduled messages
-
-Scheduled messages are off by default and independent of AI. In an open chat, write a plain text message, right-click **Send** (or hold it for half a second), and choose **Schedule message**. Turn on the feature after reading the one-time notice. For a file without text, open the chat's Scheduled list and use **+**. Add one photo, video, saved audio file or document in the popover, paste it or drop it there; the text becomes its caption. Files are limited to 100 MB and copied into Companion's data folder, so the original may be moved afterward.
-
-Choose a quick time or enter a date and time, from 1 minute to 14 days ahead. Times are stored as absolute instants; display follows the computer's current time zone. Saving clears the original composer only after the job is saved. **Undo** is available for five seconds. Cancel preserves the text; the chosen file and time stay in memory for that chat until Companion quits. Editing a Companion item pauses it until the editor closes; an overdue edit requires a new time. WhatsApp items still send while their editor is open.
-
-With an empty composer, right-click WhatsApp's microphone and choose **Schedule voice message**. The same menu offers **Schedule message** for a file-only message. The microphone inside an empty scheduling popover also starts a voice recording. Companion captures the microphone in its own trusted local UI. Pause releases it; Play lets you listen and seek, the red microphone continues, and trash lets you re-record. Schedule while recording stops and saves the recording. Notes need at least one second and can be up to 15 minutes; the last minute is amber and the limit pauses automatically.
-
-Hiding Companion, locking the screen, suspending, switching chats or opening WhatsApp's recorder pauses capture. A chat switch keeps the voice draft and chosen time; returning reopens it paused. Draft chunks are saved locally while recording and recovered after a restart. Escape, × and Cancel ask **Discard this voice message?**, with focus on **Keep**. Editing a saved note can replace its recording, but the original remains until Save. Failed notes offer **Save recording**. Voice notes are sent as WhatsApp PTT bubbles; saved audio files use ordinary inline audio attachments. MP3, M4A, AAC, OGG and AMR files play inline; other audio formats, such as WAV or FLAC, are sent as documents.
-
-When your account supports it, plain text or one photo/video scheduled at least ten minutes ahead goes to WhatsApp’s own server scheduler. The popover says **Sent by WhatsApp · your computer can be off**; WhatsApp delivers it even when Companion and this computer are off, and it appears in WhatsApp’s own scheduled list. Documents, audio, voice notes, times under ten minutes, unsupported chats, a full native list, disconnection or an unavailable integration use **Sent by Companion · keep it running**, with the reason shown. The route updates while you edit and is checked again on Save. Accounts without native scheduling keep the Companion route.
-
-The pill above the composer opens this chat's list. **Scheduled** in the left rail opens all chats, with **Needs attention**, **Upcoming**, and seven days of **Sent** history. Clock icons mark WhatsApp items, and computer icons mark Companion items. Both lists include readable messages scheduled on your phone or in WhatsApp itself. WhatsApp items offer Edit and Delete, with no Send now. Editing first confirms removal of the old WhatsApp copy before scheduling the new one; if the new version is refused, it remains **Not scheduled** for recovery. A phone photo/video can be edited only when its file is available in Companion; otherwise use your phone. Deleting a WhatsApp item removes it from WhatsApp too, after inline confirmation. **Undo** unschedules it before restoring the draft. Offline, native items stay listed but cannot be edited or deleted; logged out, they are hidden until relinking. Turning off **Scheduled messages** pauses only Companion items; schedules already accepted by WhatsApp still send and can be managed on your phone.
-
-For the Companion route, Companion sends locally: this computer must be on, awake, connected to WhatsApp, and running Companion (the tray is sufficient). A focused, recently active window shows a ten-second countdown; **Not now** postpones five minutes. A temporary input shield covers sending, and Companion returns to the exact chat previously open. It never changes a non-empty draft in the destination chat. Drafts and disconnection can wait up to ten minutes. Sends at most ten minutes late are automatic; later jobs become **Missed**, requiring Send now, Reschedule or Delete. Due jobs paused by the feature switch also become Missed after that grace period.
-
-A confirmed send requires WhatsApp's acknowledgement of the same message key and recipient. Interrupted or uncertain attempts become **Not confirmed** and are never retried automatically; check the chat before choosing **Send again**. Missing files and unavailable chats appear as **Not sent** with recovery actions. Module changes, account warnings, logout or send errors pause the feature. One send runs at a time, with at least 30 seconds between attempts, no more than ten attempts per rolling hour or thirty per rolling day, and thirty pending jobs per chat (200 jobs overall).
-
-A native call with no answer after ten seconds becomes **Waiting for WhatsApp**. A refusal is shown explicitly and never silently switches routes. **Try again** or **Schedule with Companion** first reconciles the native copy; Companion will never send while WhatsApp may still hold it. Stickers, polls, contacts, locations, view-once media, multiple files, quoted replies and structured mentions are not scheduled.

@@ -268,7 +268,6 @@ export class DomConnector {
     }
     const conversationOpen = Boolean(conversationVisible && peers.length <= 1 && (chatId || (title && selected && nodes.length)) && name && Date.now() - this.stableSince >= 500);
     const snapshot: Snapshot = { chatId, name, conversationOpen, kind: chatId ? chatId.endsWith('@g.us') ? 'group' : 'direct' : nodes.some(n => ownElements(n, '[data-testid="author"]').length) ? 'group' : 'unknown', messages,
-      recorderActive: Boolean(this.doc.querySelector<HTMLElement>('#main footer [role=timer]')?.getBoundingClientRect().height),
       draft: draft.slice(0, 8000), draftIssue: draft.length > 8000 ? 'too-long' : !emptyComposer && (draft.includes('\ufffc') || editor?.querySelector('[contenteditable="false"]:not(img)') || (editor && !draft)) ? 'unsupported' : null,
       composing: this.composing, focused: Boolean(editor && this.doc.hasFocus() && this.doc.activeElement === editor), caretAtEnd: Boolean(editor && caretAtEnd(editor)),
       ready: conversationOpen && visible(editor) && Date.now() - this.composerStableSince >= 500,
@@ -811,7 +810,6 @@ export class DomConnector {
       const changed = this.aiFeatures !== (command.aiFeatures === true);
       this.aiFeatures = command.aiFeatures === true;
       this.navigation?.update(command.panel, command.pending, this.aiFeatures);
-      this.navigation?.scheduled(command.scheduledEnabled === true, command.scheduled ?? [], command.scheduledWid,command.voiceDrafts);
       if (changed) {
         if (!this.aiFeatures) { this.dispatch = undefined; this.clear(); this.hidePopup(); }
         this.layoutDirty = true; this.refresh(true);
@@ -1027,8 +1025,6 @@ export class DomConnector {
         if (controller.signal.aborted) return;
         const src = img.currentSrc || img.src;
         if (stickerImageState(img) !== 'ready' || this.stickerSources.has(src) || this.failedSources.has(src)) continue;
-        // Bind the optional source to this image before the virtualized row can change.
-        const source = !img.closest(quoteSelector) && img.closest<HTMLElement>('#main [data-id]')?.dataset.id;
         try {
           const response = await fetch(src, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) });
           const blob = await response.blob();
@@ -1049,7 +1045,7 @@ export class DomConnector {
             try { reader.readAsDataURL(blob); } catch (error) { cleanup(); reject(error); }
           });
           if (controller.signal.aborted) return;
-          this.stickerSources.set(src, id); this.trimSources(); this.emit({ type: 'sticker', image, ...(source && source.length <= 256 && peerFromMessageId(source) ? { source } : {}) });
+          this.stickerSources.set(src, id); this.trimSources(); this.emit({ type: 'sticker', image });
         } catch { if (controller.signal.aborted) return; this.failedSources.add(src); this.trimSources(); }
         // Yield between work units so a discovery batch cannot monopolize input.
         await new Promise(resolve => setTimeout(resolve, 0));

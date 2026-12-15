@@ -1,10 +1,30 @@
 import { constants, fstatSync, fchmodSync, mkdirSync, readFileSync, writeFileSync, renameSync, chmodSync, existsSync, openSync, fsyncSync, closeSync, linkSync, unlinkSync, readdirSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { dirname, join } from 'node:path';
-import { initialState, legacyStateSchema, stateSchema, type State } from '../shared/model';
+import { z } from 'zod';
+import { initialState, legacyStateSchema, stateSchema, stickerSchema, type State } from '../shared/model';
+import { MAX_LIBRARY_STICKERS } from '../shared/sticker-limits';
 import { StickerFiles } from './sticker-files';
 import { storedSticker } from './sticker-bytes';
 import { forgetStickers } from '../core/stickers';
+
+// Read the previous fork's manifest only at startup. Never silently drop a
+// queue, including delivery records that may still need reconciliation.
+const oldPreferences = stateSchema.shape.direct.extend({ scheduledSend: z.boolean().optional() })
+  .transform(({ scheduledSend, ...settings }) => settings);
+const previousFork = z.strictObject({
+  ...stateSchema.shape,
+  scheduled: z.tuple([]),
+  scheduledAttempts: z.array(z.number().int().nonnegative().safe()).max(100),
+  global: stateSchema.shape.global.extend({
+    scheduledSend: z.boolean(), scheduledNoticeSeen: z.boolean().optional(), scheduledDisabledReason: z.string().max(200).optional()
+  }).transform(({ scheduledSend, scheduledNoticeSeen, scheduledDisabledReason, ...settings }) => ({ ...settings, directStickerSend: false })),
+  direct: oldPreferences, group: oldPreferences, chats: z.record(z.string(), oldPreferences),
+  desktop: stateSchema.shape.desktop.unwrap().extend({ voiceInput: z.string().max(500).optional() })
+    .transform(({ voiceInput, ...desktop }) => desktop),
+  stickers: z.array(stickerSchema.extend({ soundSource: z.string().max(256).optional() })
+    .transform(({ soundSource, ...sticker }) => sticker)).max(MAX_LIBRARY_STICKERS)
+}).transform(({ scheduled, scheduledAttempts, ...state }) => stateSchema.parse(state));
 
 // Optional checkpoints let tests interrupt durability boundaries like a crash.
 export type StorageFault = (step: string) => void;
@@ -103,6 +123,10 @@ export class Store {
         this.manifestDurabilityWarning = !atomicWrite(this.path, JSON.stringify(next), fault) || this.manifestDurabilityWarning;
         this.state = next;
         options.timing?.('migration', performance.now() - migrationStarted);
+      } else if (raw && typeof raw === 'object' && 'scheduled' in raw) {
+        const next = previousFork.parse(raw);
+        this.manifestDurabilityWarning = !atomicWrite(this.path, JSON.stringify(next), fault) || this.manifestDurabilityWarning;
+        this.state = next;
       } else this.state = stateSchema.parse(raw);
     } else this.state = initialState();
     // No manifest means no authoritative reference set: preserve any blobs

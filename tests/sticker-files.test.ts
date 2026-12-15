@@ -31,6 +31,48 @@ function seed(dir: string) {
 }
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); dirs.splice(0).forEach(dir => rmSync(dir, { recursive: true, force: true })); });
 
+test('returning from the scheduler build preserves the library and resets direct sending once', () => {
+  const dir = directory();
+  seed(dir);
+  new Store(dir);
+  const expected = load(dir);
+  expected.desktop = { startAtLogin: true };
+  expected.chats = { '123@c.us': { language: 'Spanish' } };
+  const old = structuredClone(expected);
+  old.scheduled = [];
+  old.scheduledAttempts = [123];
+  Object.assign(old.global, { directStickerSend: true, scheduledSend: true, scheduledNoticeSeen: true, scheduledDisabledReason: 'offline' });
+  old.desktop.voiceInput = 'old-input';
+  old.chats['123@c.us'].scheduledSend = false;
+  old.stickers[0].soundSource = 'false_123@c.us_example';
+  const original = JSON.stringify(old);
+  writeFileSync(manifest(dir), original);
+  expect(() => new Store(dir, step => { if (step === 'manifest:replace') throw new Error('interrupted'); })).toThrow('interrupted');
+  expect(readFileSync(manifest(dir), 'utf8')).toBe(original);
+  const store = new Store(dir);
+  expect(store.state).toEqual(expected);
+  expect(load(dir)).toEqual(expected);
+  expect(store.readSticker(observation().id).image).toBe(observation().image);
+  store.update(state => { state.global.directStickerSend = true; });
+  expect(new Store(dir).state.global.directStickerSend).toBe(true);
+});
+
+test('an outstanding queue or invalid library stops rollback before rewriting or collecting files', () => {
+  const dir = directory();
+  seed(dir);
+  new Store(dir);
+  const old = load(dir);
+  old.global.scheduledSend = true;
+  old.scheduledAttempts = [];
+  for (const changes of [{ scheduled: [{ state: 'pending' }] }, { scheduled: [], stickers: [old.stickers[0], old.stickers[0]] }]) {
+    const original = JSON.stringify({ ...old, ...changes });
+    writeFileSync(manifest(dir), original);
+    expect(() => new Store(dir)).toThrow();
+    expect(readFileSync(manifest(dir), 'utf8')).toBe(original);
+    expect(existsSync(blob(dir, observation('animated').id))).toBe(true);
+  }
+});
+
 test('migrates without re-encoding/deduplication and durably preserves an immutable backup', () => {
   const dir = directory(), legacy = seed(dir);
   legacy.stickers.push(observation('reencoded'));

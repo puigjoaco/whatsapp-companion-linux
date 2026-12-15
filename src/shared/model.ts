@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { scheduledJobSchema, type ScheduleRuntime } from './scheduled-message';
 import { MAX_STICKER_DATA_URL_LENGTH, MAX_STICKER_BYTES, MAX_LIBRARY_BYTES, MAX_LIBRARY_STICKERS } from './sticker-limits';
 import type { StickerSend, StickerSendBlockedReason } from './sticker-transfer';
 
@@ -13,7 +12,6 @@ export type ReasoningEffort = z.infer<typeof reasoningEffortSchema>;
 export const preferencesSchema = z.object({
   aiFeatures: z.boolean().default(false),
   directStickerSend: z.boolean().default(false),
-  scheduledSend: z.boolean().default(false),
   automaticStickerTags: z.boolean().default(false),
   suggestions: z.boolean(),
   tone: z.enum(['natural', 'friendly', 'professional', 'direct']),
@@ -30,19 +28,17 @@ export const directStickerDisabledReasonSchema = z.enum(['logged-out', 'account-
 export type DirectStickerDisabledReason = z.infer<typeof directStickerDisabledReasonSchema>;
 // Safety metadata is main-owned and global only, never a preference patch.
 const globalPreferencesSchema = preferencesSchema.extend({
-  scheduledNoticeSeen: z.boolean().optional(),
-  scheduledDisabledReason: z.string().max(200).optional(),
   directStickerDisabledReason: directStickerDisabledReasonSchema.optional(),
   directStickerDisabledAt: z.number().int().nonnegative().safe().optional()
 });
 // Defaults migrate complete global preferences; sparse patches/overrides must
 // leave omitted fields alone (Zod's partial() preserves field defaults).
-const preferencesPatchSchema = preferencesSchema.extend({ scheduledSend: z.boolean(), aiFeatures: z.boolean(), directStickerSend: z.boolean(), automaticStickerTags: z.boolean() }).partial();
+const preferencesPatchSchema = preferencesSchema.extend({ aiFeatures: z.boolean(), directStickerSend: z.boolean(), automaticStickerTags: z.boolean() }).partial();
 export type ChatKind = 'direct' | 'group' | 'unknown';
 export const chatIdSchema = z.string().regex(/^[\d-]+@(c\.us|s\.whatsapp\.net|g\.us|lid)$/);
 export const settingsIdSchema = z.union([chatIdSchema, z.string().regex(/^local:[0-9a-f-]{36}$/)]);
 export const scopeSchema = z.union([z.literal('global'), settingsIdSchema]);
-export const panelSchema = z.enum(['settings', 'stickers', 'chat', 'scheduled', 'scheduled-chat', 'schedule-compose']).nullable();
+export const panelSchema = z.enum(['settings', 'stickers', 'chat']).nullable();
 export type Panel = z.infer<typeof panelSchema>;
 export type Scope = z.infer<typeof scopeSchema>;
 export const autoSchema = z.object({
@@ -60,7 +56,7 @@ export const autoPermissionSchema = z.enum(['enable', 'disable', 'pause', 'resum
 export type AutoPermission = z.infer<typeof autoPermissionSchema>;
 export const defaultAuto: AutoRules = { enabled: false, startHour: 9, endHour: 18, dailyLimit: 5, cooldownMinutes: 10, delaySeconds: 30, paused: false };
 export const defaults: Preferences = {
-  aiFeatures: false, directStickerSend: false, scheduledSend: false, automaticStickerTags: false, suggestions: false, tone: 'natural', length: 'brief', language: 'Match the conversation',
+  aiFeatures: false, directStickerSend: false, automaticStickerTags: false, suggestions: false, tone: 'natural', length: 'brief', language: 'Match the conversation',
   emoji: 'match', instructions: '', style: 'off', learnFromSent: false, shareContext: false
 };
 const attachmentSchema = z.enum(['image', 'sticker', 'audio', 'video', 'document']);
@@ -82,7 +78,6 @@ export const snapshotSchema = z.object({
   stickerPreparation: z.string().max(100).optional(),
   activity: z.number().int().nonnegative(),
   editRevision: z.number().int().nonnegative(),
-  recorderActive: z.boolean().optional(),
   draftIssue: z.enum(['too-long', 'unsupported']).nullable(),
 }).strict();
 // settingsId is assigned only in the main process; the remote schema rejects it.
@@ -115,20 +110,15 @@ export const stickerGroupIdSchema = z.string().uuid();
 export const stickerGroupNameSchema = z.string().trim().min(1).max(40);
 export const stickerGroupSchema = z.object({ id: stickerGroupIdSchema, name: stickerGroupNameSchema }).strict();
 export type StickerGroup = z.infer<typeof stickerGroupSchema>;
-// Optional local lookup hint for a received sound sticker. Never a send destination.
-export const soundSourceSchema = z.string().max(256).regex(/^(?:true|false)_\d+(?:-\d+)?@(?:c\.us|s\.whatsapp\.net|g\.us|lid)_[a-zA-Z0-9-]+(?:_\d+@(?:c\.us|s\.whatsapp\.net|lid))?$/);
 export const stickerSchema = stickerBaseSchema.extend({
-  soundSource: soundSourceSchema.optional(),
   groups: z.array(stickerGroupIdSchema).max(50).default([]),
   searchTerms: searchTermsSchema, kind: z.enum(['static', 'animated']), size: z.number().int().min(12).max(MAX_STICKER_BYTES)
 }).strict();
-export const discoveredStickerSchema = stickerBaseSchema.extend({ searchTerms: searchTermsSchema, image: stickerImageSchema, soundSource: soundSourceSchema.optional() }).strict();
+export const discoveredStickerSchema = stickerBaseSchema.extend({ searchTerms: searchTermsSchema, image: stickerImageSchema }).strict();
 export type DiscoveredSticker = z.infer<typeof discoveredStickerSchema>;
 export type Sticker = z.infer<typeof stickerSchema>;
 const stateBaseSchema = z.object({
-  desktop: z.object({ notifications: z.enum(['allowed', 'denied']).optional(), startAtLogin: z.boolean().optional(), voiceInput: z.string().max(500).optional() }).strict().default({}),
-  scheduled: z.array(scheduledJobSchema).max(200).default([]),
-  scheduledAttempts: z.array(z.number().int().nonnegative().safe()).max(100).default([]),
+  desktop: z.object({ notifications: z.enum(['allowed', 'denied']).optional(), startAtLogin: z.boolean().optional() }).strict().default({}),
   version: z.literal(1), global: globalPreferencesSchema,
   direct: preferencesPatchSchema, group: preferencesPatchSchema,
   chats: z.record(z.string(), preferencesPatchSchema),
@@ -146,7 +136,6 @@ const stateBaseSchema = z.object({
 export const legacyStateSchema = stateBaseSchema;
 export const stateSchema = stateBaseSchema.extend({ version: z.literal(2), stickers: z.array(stickerSchema).max(MAX_LIBRARY_STICKERS), stickerGroups: z.array(stickerGroupSchema).max(50).default([]) }).strict()
   .superRefine((state, context) => {
-    if (new Set(state.scheduled.map(j => j.id)).size !== state.scheduled.length) context.addIssue({ code: 'custom', message: 'Duplicate scheduled messages.' });
     const groupIds = new Set(state.stickerGroups.map(g => g.id));
     const names = new Set(state.stickerGroups.map(g => g.name.toLowerCase()));
     if (groupIds.size !== state.stickerGroups.length || names.size !== state.stickerGroups.length) context.addIssue({ code: 'custom', message: 'Duplicate sticker groups.' });
@@ -157,7 +146,7 @@ export const stateSchema = stateBaseSchema.extend({ version: z.literal(2), stick
   });
 export type State = z.infer<typeof stateSchema>;
 export function initialState(): State {
-  return { version: 2, desktop: {}, scheduled: [], scheduledAttempts: [], global: { ...defaults }, direct: {}, group: {}, chats: {},
+  return { version: 2, desktop: {}, global: { ...defaults }, direct: {}, group: {}, chats: {},
     provider: 'openai', models: { openai: 'gpt-6-luna', anthropic: 'claude-sonnet-5-5' }, reasoning: { openai: {}, anthropic: {} },
     conversations: {}, profiles: {}, auto: {}, ledger: {}, stickers: [], stickerGroups: [], forgottenStickers: [], links: { confirm: true, skipChats: [] } };
 }
@@ -171,12 +160,10 @@ export type StickerTagProgress = { state: 'running' | 'done' | 'partial' | 'stop
 export type Status = {
   sequence: number;
   runtimePaused: boolean;
-  schedule?: ScheduleRuntime;
   // The controls projection supplies deletion history without its main-only ids.
   state: State & { hasForgotten?: boolean }; chat: Pick<Snapshot, 'chatId' | 'settingsId' | 'name' | 'kind' | 'ready'> & { canSendSticker: boolean; stickerSendBlockedReason?: StickerSendBlockedReason; loadedSentSamples?: number; destinationToken?: string };
   panel?: Panel; theme?: 'dark' | 'light';
   stickerLibraryError?: string;
-  soundStickerIds?: string[];
   stickerTagging?: StickerTagProgress | null;
   stickerTags?: Record<string, StickerTagItem>;
   stickerTagPause?: StickerTagError | null;
@@ -187,24 +174,11 @@ export type Status = {
   message: string; pending: { text: string; due: number } | null;
 };
 // Controls receive only changed UI fields; main-only durable records never cross IPC.
-export type ControlsState = Omit<State, 'scheduledAttempts' | 'conversations' | 'ledger' | 'forgottenStickers' | 'stickers' | 'desktop'> & { stickers: Omit<Sticker, 'fingerprint' | 'soundSource'>[]; hasForgotten: boolean };
-export type StatusUpdate = Partial<Omit<Status, 'state' | 'sequence' | 'stickerShield'>> & { sequence: number; state?: Partial<ControlsState>; stickerShield?: Omit<StickerShield, 'image'> & { image?: string } | null; stickerTagChanges?: { upsert: Record<string, StickerTagItem>; removed: string[] }; stickerChanges?: { upsert: Omit<Sticker, 'fingerprint' | 'soundSource'>[]; removed: string[] } };
+export type ControlsState = Omit<State, 'conversations' | 'ledger' | 'forgottenStickers' | 'stickers' | 'desktop'> & { stickers: Omit<Sticker, 'fingerprint'>[]; hasForgotten: boolean };
+export type StatusUpdate = Partial<Omit<Status, 'state' | 'sequence' | 'stickerShield'>> & { sequence: number; state?: Partial<ControlsState>; stickerShield?: Omit<StickerShield, 'image'> & { image?: string } | null; stickerTagChanges?: { upsert: Record<string, StickerTagItem>; removed: string[] }; stickerChanges?: { upsert: Omit<Sticker, 'fingerprint'>[]; removed: string[] } };
 export const actionSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('scheduleComposition'), composing: z.boolean() }).strict(),
-  z.object({ type: z.literal('scheduleUpdate'), nonce: z.string().uuid(), text: z.string().max(8000), due: z.number().finite().optional() }).strict(),
-  z.object({ type: z.literal('scheduleLogin'), enabled: z.boolean() }).strict(),
-  z.object({ type: z.literal('scheduleEnable'), enabled: z.boolean() }).strict(),
-  z.object({ type: z.literal('scheduleVoiceInput'), device: z.string().max(500) }).strict(),
-  z.object({ type: z.literal('scheduleVoice'), operation: z.enum(['start','pause','delete']) }).strict(),
-  z.object({ type: z.literal('scheduleOpen'), voice: z.boolean().optional(), id: z.string().uuid().optional() }).strict(),
-  z.object({ type: z.literal('scheduleSave'), requireNative:z.boolean().optional(), sendNow: z.boolean().optional(), nonce: z.string().uuid(), text: z.string().max(8000), due: z.number().int().nonnegative().safe() }).strict(),
-  z.object({ type: z.literal('scheduleClose'), text: z.string().max(8000).optional(), due: z.number().optional(), discard: z.boolean().optional() }).strict(),
-  z.object({ type: z.literal('scheduleFile'), remove: z.boolean().optional() }).strict(),
-  z.object({ type: z.literal('scheduleJob'), id: z.string().uuid(), operation: z.enum(['discard', 'send', 'open', 'text-only', 'undo', 'copy', 'save-recording', 'retry', 'companion']) }).strict(),
-  z.object({ type: z.literal('scheduleNotNow') }).strict(),
-  z.object({ type: z.literal('scheduleClear') }).strict(),
   z.object({ type: z.literal('preferences'), scope: scopeSchema, patch: preferencesPatchSchema }).strict()
-    .refine(action => action.patch.scheduledSend === undefined && (action.scope === 'global' || (action.patch.aiFeatures === undefined && action.patch.directStickerSend === undefined && action.patch.automaticStickerTags === undefined && action.patch.scheduledSend === undefined))),
+    .refine(action => action.scope === 'global' || (action.patch.aiFeatures === undefined && action.patch.directStickerSend === undefined && action.patch.automaticStickerTags === undefined)),
   z.object({ type: z.literal('resetPreferences'), scope: scopeSchema }).strict(),
   z.object({ type: z.literal('links'), confirm: z.boolean().optional(), resetChats: z.literal(true).optional() }).strict(),
   z.object({ type: z.literal('resetStylePreferences'), scope: settingsIdSchema }).strict(),
@@ -243,7 +217,7 @@ export const actionSchema = z.discriminatedUnion('type', [
 ]);
 export type Action = z.infer<typeof actionSchema>;
 export type ActionResult = { ok: boolean; error?: string; message?: string };
-export interface DesktopAPI { voiceRecording(request: { id: string; phase: 'segment' | 'finish' }): Promise<{ ok: boolean; segment?: string; error?: string }>; voiceChunk(request: { id: string; segment: string; bytes: Uint8Array; peaks: number[]; duration: number }): Promise<ActionResult>; scheduleFile(file: File, nonce: string): Promise<ActionResult>; subscribePanelNavigation(fn: (panel: Panel) => void): () => void; shieldReady(nonce: string, reducedMotion: boolean): Promise<void>; shieldFaded(nonce: string): Promise<void>; status(): Promise<Status>; models(provider: Provider, refresh?: boolean): Promise<ModelsResult>; action(action: Action): Promise<ActionResult>; subscribe(fn: (status: StatusUpdate) => void): () => void }
+export interface DesktopAPI { subscribePanelNavigation(fn: (panel: Panel) => void): () => void; shieldReady(nonce: string, reducedMotion: boolean): Promise<void>; shieldFaded(nonce: string): Promise<void>; status(): Promise<Status>; models(provider: Provider, refresh?: boolean): Promise<ModelsResult>; action(action: Action): Promise<ActionResult>; subscribe(fn: (status: StatusUpdate) => void): () => void }
 
 export function apiKeyError(provider: Provider, key: string): string | undefined {
   if (!/^sk-[A-Za-z0-9_-]{16,500}$/.test(key)) return 'This does not look like a valid API key.';
