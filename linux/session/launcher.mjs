@@ -34,9 +34,17 @@ function launch(executable, argv) {
     session?.close();
     session = undefined;
   }
-  function close() {
+  // At logout systemd can stop Electron's scope and the launcher separately.
+  // Give Electron time to drain and flush before forwarding a second SIGTERM.
+  const systemStopGraceMs = 1500;
+  let stopping = false;
+  function close(graceMs = 0) {
+    if (stopping) return;
+    stopping = true;
     revoke();
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    }, graceMs).unref();
   }
   const control = createServer({ allowHalfOpen:true }, request => {
     request.on('error', () => request.destroy());
@@ -51,12 +59,13 @@ function launch(executable, argv) {
       if (text === 'cdp-stop') { revoke(); return request.end('Agent disconnected'); }
       if (text === 'stop' || text === 'exec-stop ' + process.pid) {
         child.once('exit', () => request.end('Companion stopped'));
-        close();
+        close(text === 'stop' ? 0 : systemStopGraceMs);
         return;
       }
       if (text.startsWith('exec-stop ')) return request.end('Other instance');
       const match = /^cdp-start (\d{1,5})$/.exec(text);
       if (!match || Number(match[1]) > 65535) return request.end('Error: Invalid command or port');
+      if (stopping) return request.end('Error: Companion is stopping');
       if (!hidden) return request.end('Error: Companion is visible. Wait for it to return to the tray.');
       if (session || opening) return request.end('Error: Another agent session is active');
       const ticket = generation;
@@ -91,12 +100,13 @@ function launch(executable, argv) {
     channel.on('error', disconnected);
     channel.on('close', disconnected);
   }
-  process.on('SIGTERM', close);
-  process.on('SIGINT', close);
-  child.on('exit', code => {
+  process.on('SIGTERM', () => close(systemStopGraceMs));
+  process.on('SIGINT', () => close());
+  child.on('exit', (code, signal) => {
     disconnected();
     control.close();
-    process.exitCode = code ?? 1;
+    // A requested SIGTERM is an expected stop even if cleanup outlasted the grace period.
+    process.exitCode = code ?? (stopping && signal === 'SIGTERM' ? 0 : 1);
   });
 }
 

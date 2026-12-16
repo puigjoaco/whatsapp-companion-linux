@@ -29,6 +29,37 @@ test.skipIf(process.platform !== 'linux')('only opt in to XWayland on a local di
   } finally { await rm(dir,{recursive:true,force:true}); }
 });
 
+test.skipIf(process.platform !== 'linux')('system shutdown lets Electron finish and preserves genuine failures', async () => {
+  const dir = await mkdtemp('/tmp/wa-session-');
+  try {
+    const app = join(dir, 'whatsapp-companion');
+    const env = { ...process.env, XDG_RUNTIME_DIR:dir, XDG_CONFIG_HOME:dir, HOME:dir };
+    await build({ entryPoints:['linux/session/launcher.mjs'], outfile:app, platform:'node', bundle:true, format:'cjs' });
+    await mkdir(join(dir, 'app'));
+    const run = async (body: string, stop = true) => {
+      await writeFile(join(dir,'app','whatsapp-companion'), '#!/usr/bin/env node\n' + body, { mode:0o700 });
+      const launcher = spawn(process.execPath, [app, '--hidden'], { env });
+      const exit = once(launcher, 'exit');
+      if (stop) {
+        await once(launcher.stdout, 'data');
+        launcher.kill('SIGTERM');
+      }
+      return await exit;
+    };
+    // Electron's own scope already received SIGTERM. A second one would interrupt cleanup.
+    expect(await run(`
+      process.on('SIGTERM', () => process.exit(42));
+      console.log('draining');
+      setTimeout(() => process.exit(0), 250);
+    `)).toEqual([0, null]);
+    // When only the launcher is stopped it must still forward SIGTERM.
+    expect(await run("console.log('ready'); setTimeout(() => process.exit(42), 4000)")).toEqual([0, null]);
+    expect(await run("console.log('ready'); setTimeout(() => process.exit(1), 100)")).toEqual([1, null]);
+    expect(await run("console.log('ready'); setTimeout(() => process.kill(process.pid, 'SIGKILL'), 100)")).toEqual([1, null]);
+    expect(await run("process.kill(process.pid, 'SIGTERM')", false)).toEqual([1, null]);
+  } finally { await rm(dir,{recursive:true,force:true}); }
+}, 10000);
+
 test.skipIf(process.platform !== 'linux')('private pipe sessions keep the same hidden app and disconnect when shown', async () => {
   // CI puts TMPDIR on a noexec tmpfs. This fake executable needs an executable directory.
   const dir = await mkdtemp('/tmp/wa-session-');
@@ -44,7 +75,11 @@ test.skipIf(process.platform !== 'linux')('private pipe sessions keep the same h
 const fs = require('node:fs');
 if (!process.argv.includes('--remote-debugging-pipe')) process.exit(1);
 fs.writeSync(5, 'H');
-process.on('SIGUSR2', () => fs.writeSync(5, 'V'));
+let visible = false;
+process.on('SIGUSR2', () => {
+  visible = !visible;
+  fs.writeSync(5, visible ? 'V' : 'H');
+});
 process.on('SIGTERM', () => process.exit());
 let pending = '';
 new (require('node:net').Socket)({fd:3}).setEncoding('utf8').on('data', chunk => {
@@ -82,6 +117,12 @@ new (require('node:net').Socket)({fd:3}).setEncoding('utf8').on('data', chunk =>
       await expect.poll(()=>ctl('status')).toBe(running.replace('hidden','visible'));
       await expect(fetch('http://127.0.0.1:'+next+'/json/list')).rejects.toThrow();
       await expect(ctl('cdp-start')).rejects.toThrow('visible');
+      process.kill(Number(running.split(' ')[1]), 'SIGUSR2');
+      await expect.poll(()=>ctl('status')).toBe(running);
+      const last = await ctl('cdp-start');
+      owner.kill('SIGTERM');
+      await expect(ctl('cdp-start')).rejects.toThrow('stopping');
+      await expect(fetch('http://127.0.0.1:'+last+'/json/list')).rejects.toThrow();
       await ctl('stop');
       expect((await exit)[0]).toBe(0);
     } finally {
