@@ -1,0 +1,40 @@
+import type { BrowserWindow, WebContents } from 'electron';
+import type { Duplex } from 'node:stream';
+import { createInterface } from 'node:readline';
+
+// Only the local launcher has the other end. No page data goes over this pipe.
+export function guardBackgroundAccess(win: BrowserWindow, views: WebContents[], pipe: Duplex, busy: () => boolean) {
+  let blurred = false;
+  let granted: string | undefined;
+  const takeover = () => {
+    blurred = false;
+    if (granted && pipe.writable) pipe.write('cancel ' + granted + '\n');
+    granted = undefined;
+  };
+  win.on('blur', () => { blurred = true; });
+  win.on('focus', takeover);
+  win.on('show', takeover);
+  win.on('restore', takeover);
+  win.on('hide', takeover);
+  win.on('minimize', takeover);
+  win.on('maximize', takeover);
+  win.on('unmaximize', takeover);
+  win.on('close', takeover);
+  for (const view of views) {
+    view.on('render-process-gone', takeover);
+    view.on('before-input-event', takeover);
+    view.on('before-mouse-event', (_event, mouse) => {
+      if (mouse.type === 'mouseDown' || mouse.type === 'mouseWheel') takeover();
+    });
+  }
+  const lines = createInterface({ input: pipe });
+  lines.on('error', () => pipe.destroy());
+  lines.on('line', ticket => {
+    if (!pipe.writable || !/^[a-f0-9-]{36}$/.test(ticket)) return;
+    // An app-modal prompt also blurs its parent while the user is in Companion.
+    const allowed = !win.isDestroyed() && win.isEnabled() && !win.isFocused() &&
+      (!win.isVisible() || win.isMinimized() || blurred) && !busy();
+    granted = allowed ? ticket : undefined;
+    pipe.write((allowed ? 'allow ' : 'deny ') + ticket + '\n');
+  });
+}

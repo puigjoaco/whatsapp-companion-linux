@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { createInterface } from 'node:readline';
 import { WebSocketServer } from 'ws';
 
 export function chromiumPipe(input, output) {
@@ -42,10 +43,12 @@ export function chromiumPipe(input, output) {
     for (const message of messages) dispatch(JSON.parse(message));
   });
 
-  async function connect(client, targetId) {
+  async function connect(connection, targetId, background = false) {
     // Don't lose the client's first command during the asynchronous attach.
-    client.pause();
-    client.on('error', () => client.terminate());
+    connection.pause();
+    const terminate = () => background ? connection.destroy() : connection.terminate();
+    connection.on('error', terminate);
+    const client = { send: data => background ? connection.write(data + '\n') : connection.send(data) };
     const { sessionId } = targetId
       ? await call('Target.attachToTarget', { targetId, flatten: true })
       : await call('Target.attachToBrowserTarget');
@@ -53,22 +56,43 @@ export function chromiumPipe(input, output) {
       for (const [id, owner] of sessions) if (owner === client) sessions.delete(id);
       call('Target.detachFromTarget', { sessionId }).catch(() => {});
     }
-    if (client.readyState !== client.OPEN) return detach();
+    if (background ? connection.destroyed : connection.readyState !== connection.OPEN) return detach();
     client.root = sessionId;
     sessions.set(sessionId, client);
-    client.once('close', detach);
-    client.on('message', bytes => {
+    connection.once('close', detach);
+    const receive = bytes => {
+      if (background && connection.destroyed) return;
       try {
         const message = JSON.parse(bytes.toString());
         message.sessionId ??= sessionId;
-        if (sessions.get(message.sessionId) !== client || message.method === 'Browser.close') return client.terminate();
+        if (sessions.get(message.sessionId) !== client || message.method === 'Browser.close') return terminate();
+        // Electron reports CDP mouse presses as native input. Refuse before
+        // the first event can partially click a control and revoke the job.
+        if (background && blockedCommands.has(message.method)) {
+          const reason = message.method.startsWith('Input.') ? 'Pointer input is disabled' : 'Window changes are disabled';
+          const reply = { id:message.id, error:{ code:-32000, message:reason } };
+          if (message.sessionId !== sessionId) reply.sessionId = message.sessionId;
+          return client.send(JSON.stringify(reply));
+        }
         send(message);
-      } catch { client.terminate(); }
-    });
-    client.resume();
+      } catch { terminate(); }
+    };
+    if (background) {
+      createInterface({ input:connection }).on('error', terminate).on('line', receive);
+      connection.write('ready\n');
+    } else connection.on('message', receive);
+    connection.resume();
   }
   return { call, connect };
 }
+
+const blockedCommands = new Set([
+  'Input.dispatchMouseEvent', 'Input.dispatchTouchEvent', 'Input.emulateTouchFromMouseEvent',
+  'Page.bringToFront', 'Page.close', 'Page.captureScreenshot', 'Target.activateTarget',
+  'Target.createTarget', 'Target.closeTarget', 'Target.sendMessageToTarget',
+  'Browser.setWindowBounds', 'Browser.setContentsSize', 'Emulation.setFocusEmulationEnabled',
+  'Emulation.setDeviceMetricsOverride', 'Emulation.clearDeviceMetricsOverride'
+]);
 
 // Only accept direct local clients owned by this login, never web origins.
 function sameUser(socket) {

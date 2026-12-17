@@ -5,6 +5,8 @@ import { applyStickerGroupAction } from '../core/sticker-groups';
 import { app, BrowserWindow, WebContentsView, ipcMain, session, protocol, dialog, shell, Menu, powerMonitor } from 'electron';
 import { join, resolve, isAbsolute } from 'node:path';
 import { writeSync } from 'node:fs';
+import { Socket } from 'node:net';
+import { guardBackgroundAccess } from './background-access';
 import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1091,6 +1093,17 @@ async function start() {
     else maybeAskNotifications();
   };
   win.on('show', recordVisibility); win.on('hide', recordVisibility); win.on('minimize', recordVisibility); win.on('restore', recordVisibility);
+  if (process.platform === 'linux' && process.env.COMPANION_LAUNCHER_PID === String(process.ppid)
+      && process.env.COMPANION_BACKGROUND_FD === '6') {
+    const guard = new Socket({ fd: 6, readable: true, writable: true });
+    guard.on('error', () => guard.destroy());
+    guardBackgroundAccess(win, [win.webContents, remote.webContents, controls.webContents], guard, () => {
+      const chat = assistant.snapshot;
+      return closing || !connectorReady || lastBoot?.phase !== 'shell' || !lastBoot.chatListReady ||
+        permissionDialogsOpen > 0 || panel !== null || Boolean(makerInputOwner || assistant.pending ||
+          chat.draft || chat.draftIssue || chat.composing || (chat.conversationOpen && !chat.ready));
+    });
+  }
   // Linux can focus the empty base page after both a Wayland remap and Alt-Tab.
   // Restore the user's last view, even with Settings open over the composer.
   if (process.platform === 'linux') win.on('focus', () => {

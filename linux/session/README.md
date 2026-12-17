@@ -15,9 +15,39 @@ This opts the local account into the launcher. It updates the menu entry and an 
 
 ## Background jobs
 
-Use `whatsapp-companion-ctl status`, `start`, `stop` or `restart` for app lifecycle. For a job, run `whatsapp-companion-ctl cdp-start` and use the printed port on `127.0.0.1`. The command starts Companion hidden if needed. Wait for the WhatsApp page in `/json/list` and check the chat before interacting. Always call `whatsapp-companion-ctl cdp-stop` after a successful start, including on failure. Never disconnect another job.
+Use `whatsapp-companion-ctl status`, `start`, `stop` or `restart` for app lifecycle. Choose one access mode per job. Both grant browser control to trusted local clients, including access to account data. Only use them for actions the user authorized. Neither grants permission to send messages.
 
-Only use trusted local clients. A debugging session grants control of the browser, including access to account data. While a job is active, other local processes running as the same user can also connect. The launcher rejects web origins, other users, overlapping jobs and attempts to start while the window is visible. It revokes the session on show or after 30 minutes. Check the chat for any pending send before resuming an interrupted job. No TCP listener is needed between jobs.
+### Leave the running window in place
+
+With the updated launcher and app running, use Node and local Playwright from the repo root. This connects to the existing profile through the launcher's private Unix socket. It never starts the app, opens a debugging port or moves the window.
+
+```js
+const { chromium } = await import('playwright');
+const { connectBackground } = await import('./linux/session/background.mjs');
+const browser = await connectBackground(chromium);
+try {
+  const pages = browser.contexts().flatMap(context => context.pages())
+    .filter(page => new URL(page.url()).origin === 'https://web.whatsapp.com');
+  if (pages.length !== 1) throw Error('Expected one WhatsApp page');
+  // Check the intended chat and draft on this page before any authorized action.
+} finally {
+  await browser.close();
+}
+```
+
+Companion must be in the tray, minimized or inactive after losing focus, including while maximized. A focused window, an observed draft, an open Companion panel or another job blocks access. Focus, restoration, window state changes, native input or a 30-minute limit end access. The connection owns this job. Close only that connection. Never run `cdp-stop`, move the window or fall back to a different mode after a refusal or interruption.
+
+The parent-window dialog check was verified on KWin with XWayland. On native Wayland, Electron may still report an enabled window while a dialog has focus. Avoid using this mode with a visible window there.
+
+The chat view is shared. Anything visible on the desktop can show changes. Keep the current chat and unrelated drafts intact. If an action would disturb them, defer it. The launcher blocks common focus and resize commands as a precaution. It cannot sandbox arbitrary client scripts. Avoid native dialogs, desktop input, screenshots, emulation and delayed page actions.
+
+Electron treats a simulated mouse press as user intervention. This mode rejects Playwright pointer clicks and wheel input before dispatch. Avoid `locator.click()`, which can keep trying until its timeout. For an authorized action on a verified, unique, enabled control use `locator.dispatchEvent('click')` only when safe. This skips normal pointer actionability checks. For text use `locator.fill()` on a verified empty editor. Recheck the chat header before typing and again before sending. Disconnecting cannot undo a command already issued. Verify outgoing items and drafts after an interruption and never repeat an uncertain send.
+
+### Hidden window with a loopback port
+
+Run `whatsapp-companion-ctl cdp-start` and use the printed port on `127.0.0.1`. The command starts Companion hidden if needed. Wait for the WhatsApp page in `/json/list` and check the chat before interacting. Keep the browser WebSocket URL from `/json/version` in memory. On exit, including failure, recheck it and call `whatsapp-companion-ctl cdp-stop` only if it still matches. Never disconnect another job.
+
+While this port is open, other local processes running as the same user can also connect. The launcher rejects web origins, other users, overlapping jobs and attempts to start this mode while the window is visible. It revokes the session on show or after 30 minutes. Check the chat for any pending send before resuming an interrupted job. No TCP listener is needed between jobs.
 
 ### When the interface stalls in the tray
 

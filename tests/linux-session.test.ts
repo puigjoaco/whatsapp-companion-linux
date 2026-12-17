@@ -1,4 +1,6 @@
-import { test, expect } from 'vitest';
+import { test, expect, vi } from 'vitest';
+import { createRequire } from 'node:module';
+import type { ConnectOverCDPTransport } from 'playwright-core';
 import { build } from 'esbuild';
 import { spawn, execFile } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
@@ -60,13 +62,22 @@ test.skipIf(process.platform !== 'linux')('system shutdown lets Electron finish 
   } finally { await rm(dir,{recursive:true,force:true}); }
 }, 10000);
 
-test.skipIf(process.platform !== 'linux')('private pipe sessions keep the same hidden app and disconnect when shown', async () => {
+test.skipIf(process.platform !== 'linux')('the two access modes share one exclusive session and revoke on takeover', async () => {
   // CI puts TMPDIR on a noexec tmpfs. This fake executable needs an executable directory.
   const dir = await mkdtemp('/tmp/wa-session-');
   const env = { ...process.env, XDG_RUNTIME_DIR:dir, XDG_CONFIG_HOME:dir, HOME:dir, PATH:dir + ':' + process.env.PATH };
   const app = join(dir, 'whatsapp-companion');
   const ctl = async (...args: string[]) => (await promisify(execFile)(process.execPath, [app+'-ctl', ...args], { env })).stdout.trim();
+  const { connectBackground } = createRequire(import.meta.url)('../linux/session/background.mjs');
+  const connect = (): Promise<ConnectOverCDPTransport> => connectBackground({
+    connectOverCDP(transport: ConnectOverCDPTransport, options: object) {
+      expect(options).toMatchObject({ noDefaults:true });
+      return transport;
+    }
+  });
+  vi.stubEnv('XDG_RUNTIME_DIR', dir);
   try {
+    await expect(connect()).rejects.toThrow('ENOENT');
     await build({ entryPoints:['linux/session/launcher.mjs'], outfile:app, platform:'node', bundle:true, format:'cjs' });
     await symlink(app, app+'-ctl');
     await symlink('/bin/false', join(dir,'systemd-run'));
@@ -75,6 +86,18 @@ test.skipIf(process.platform !== 'linux')('private pipe sessions keep the same h
 const fs = require('node:fs');
 if (!process.argv.includes('--remote-debugging-pipe')) process.exit(1);
 fs.writeSync(5, 'H');
+const guard = new (require('node:net').Socket)({fd:6});
+process.on('SIGWINCH', () => guard.destroy());
+let ticket, active = false;
+require('node:readline').createInterface({ input:guard }).on('line', id => {
+  if (ticket) guard.write('allow ' + ticket + '\\n');
+  ticket = id;
+  guard.write((active ? 'deny ' : 'allow ') + ticket + '\\n');
+});
+process.on('SIGHUP', () => {
+  active = !active;
+  if (active) guard.write('cancel ' + ticket + '\\n');
+});
 let visible = false;
 process.on('SIGUSR2', () => {
   visible = !visible;
@@ -100,6 +123,7 @@ new (require('node:net').Socket)({fd:3}).setEncoding('utf8').on('data', chunk =>
       const base = 'http://127.0.0.1:' + port;
       const url = base + '/json/version';
       await expect(ctl('cdp-start')).rejects.toThrow('Another agent');
+      await expect(connect()).rejects.toThrow('Another agent');
       expect((await fetch(url, {headers:{Origin:'https://example.com'}})).status).toBe(403);
       const info = await (await fetch(url)).json();
       const client = new WebSocket(info.webSocketDebuggerUrl);
@@ -117,8 +141,35 @@ new (require('node:net').Socket)({fd:3}).setEncoding('utf8').on('data', chunk =>
       await expect.poll(()=>ctl('status')).toBe(running.replace('hidden','visible'));
       await expect(fetch('http://127.0.0.1:'+next+'/json/list')).rejects.toThrow();
       await expect(ctl('cdp-start')).rejects.toThrow('visible');
+      const job = await connect();
+      await expect(connect()).rejects.toThrow('Another agent');
+      await expect(ctl('cdp-stop')).rejects.toThrow('owning connection');
+      const command = (method: string) => new Promise(resolve => {
+        job.onmessage = resolve;
+        job.send({id:1,method});
+      });
+      for (const method of ['Page.bringToFront','Browser.setWindowBounds','Emulation.setDeviceMetricsOverride','Page.captureScreenshot']) {
+        expect(await command(method)).toMatchObject({ id:1, error:{ code:-32000 } });
+      }
+      expect(await command('Input.dispatchMouseEvent')).toMatchObject({ error:{ message:'Pointer input is disabled' } });
+      expect(await command('Browser.getVersion')).toMatchObject({ id:1, result:{ product:'test' } });
+      const interrupted = new Promise<void>(resolve => { job.onclose = () => resolve(); });
+      process.kill(Number(running.split(' ')[1]), 'SIGHUP');
+      await interrupted;
+      await expect(connect()).rejects.toThrow('active or busy');
+      process.kill(Number(running.split(' ')[1]), 'SIGHUP');
       process.kill(Number(running.split(' ')[1]), 'SIGUSR2');
       await expect.poll(()=>ctl('status')).toBe(running);
+      const replacement = await connect();
+      job.close();
+      await expect(ctl('cdp-start')).rejects.toThrow('Another agent');
+      replacement.close();
+      await expect.poll(()=>ctl('status')).toBe(running);
+      const dropped = await connect();
+      const lost = new Promise<void>(resolve => { dropped.onclose = () => resolve(); });
+      process.kill(Number(running.split(' ')[1]), 'SIGWINCH');
+      await lost;
+      await expect(connect()).rejects.toThrow('unavailable');
       const last = await ctl('cdp-start');
       owner.kill('SIGTERM');
       await expect(ctl('cdp-start')).rejects.toThrow('stopping');
@@ -129,5 +180,8 @@ new (require('node:net').Socket)({fd:3}).setEncoding('utf8').on('data', chunk =>
       if (owner.exitCode === null) owner.kill();
       await exit;
     }
-  } finally { await rm(dir,{recursive:true,force:true}); }
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(dir,{recursive:true,force:true});
+  }
 },15000);
