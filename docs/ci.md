@@ -1,6 +1,6 @@
 # CI operation
 
-GitHub is the primary host: `git@github.com:StantonMatt/whatsapp-companion.git`.
+Push to `origin` (`puigjoaco/whatsapp-companion-linux`) on GitHub. Fetch updates from the original project through `upstream`.
 GitLab is a read-only mirror with CI/CD and schedules disabled. CI never uses
 provider keys or real WhatsApp sessions and never deploys or restarts the service.
 

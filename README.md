@@ -2,14 +2,14 @@
   <img src="assets/icons/256x256.png" width="112" height="112" alt="WhatsApp Companion icon: a green chat bubble with a smiling face">
 </p>
 
-<h1 align="center">WhatsApp Companion</h1>
+<h1 align="center">WhatsApp Companion Linux</h1>
 
 <p align="center">
   An unofficial Linux desktop app for WhatsApp Web, with a searchable sticker library and optional AI help with your replies.
 </p>
 
 <p align="center">
-  <a href="https://github.com/StantonMatt/whatsapp-companion/releases/latest"><img src="https://img.shields.io/github/v/release/StantonMatt/whatsapp-companion?style=for-the-badge&label=Download&logo=linux&logoColor=white&color=1f9d55" alt="Download the latest release"></a>
+  <a href="#build-from-source"><strong>Build from source</strong></a>
 </p>
 
 ![WhatsApp Companion with the sticker library open beside a chat, and a suggested reply in grey in the message box](docs/images/companion.png)
@@ -35,6 +35,8 @@ AI features are optional and off until you turn them on. Everything else works w
 
 ## Install
 
+For the versioned Linux launcher, follow [the session guide](linux/session/README.md#install). The instructions below are for the standalone AppImage. Replace the example version below with the version you built.
+
 For Linux on x86_64 (tested on Kubuntu).
 
 1. Install the library AppImages need. Kubuntu and Ubuntu 24.04 or newer don't include it:
@@ -42,15 +44,15 @@ For Linux on x86_64 (tested on Kubuntu).
    ```bash
    sudo apt install libfuse2t64
    ```
-2. Download `WhatsApp.Companion-0.3.1.AppImage` from the [latest release](https://github.com/StantonMatt/whatsapp-companion/releases/latest).
+2. [Build from source](#build-from-source) to create the AppImage in `release/`.
 3. Move it to a folder you'll keep, make it executable and start it:
 
    ```bash
    mkdir -p ~/Applications
-   mv ~/Downloads/WhatsApp.Companion-0.3.1.AppImage ~/Applications/
+   mv "release/WhatsApp Companion-0.3.1.AppImage" ~/Applications/
    cd ~/Applications
-   chmod +x WhatsApp.Companion-0.3.1.AppImage
-   ./WhatsApp.Companion-0.3.1.AppImage
+   chmod +x "WhatsApp Companion-0.3.1.AppImage"
+   "./WhatsApp Companion-0.3.1.AppImage"
    ```
 
    Or, in Dolphin, right-click the file, choose **Properties → Permissions**, tick **Is executable**, and double-click it.
@@ -83,21 +85,24 @@ Your key is encrypted by your system keyring (KWallet or Secret Service). The [u
 - **Sent to your AI provider, only when AI is on.** With context sharing on, up to 30 recent messages loaded in the open chat, the sender names shown in group chats, your draft, and attachment types and file names, never the files themselves. AI sticker tagging sends the sticker image. Your provider's retention policy applies. [Full details](docs/data-and-privacy.md#what-your-ai-provider-receives).
 - **Unofficial.** Not made by or affiliated with WhatsApp or Meta. WhatsApp updates can break it, and WhatsApp may restrict unofficial clients. The experimental direct sticker sending, off by default, carries some account risk.
 - **Linux only for now.** Windows and macOS builds are configured but not validated.
-- **Unsigned, no automatic updates.** To update, download the new AppImage from [Releases](https://github.com/StantonMatt/whatsapp-companion/releases) and use it instead of the old one.
+- **Unsigned, no automatic updates.** To update, [build from source](#build-from-source) with the latest code and replace the old AppImage.
 
 If the app says it could not start, your files are kept; see [Recovery](docs/data-and-privacy.md#recovery).
 
 ## Build from source
 
+Use `origin` for this repository and `upstream` for updates from the original project.
+
 Requires Node.js 22.12+ and npm.
 
 ```bash
-git clone https://github.com/StantonMatt/whatsapp-companion.git
-cd whatsapp-companion
+git clone https://github.com/puigjoaco/whatsapp-companion-linux.git
+cd whatsapp-companion-linux
 npm ci
-npm run dev     # build and open the app
-npm run demo    # local demo page; no WhatsApp or provider calls
+npm run package:linux -- --publish never
 ```
+
+The AppImage is in `release/`. For development, use `npm run dev` to build and open the app or `npm run demo` to try it without WhatsApp or provider calls.
 
 ## Documentation
 

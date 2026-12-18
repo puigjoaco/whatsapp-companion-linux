@@ -77,7 +77,7 @@ The repository is public, so anyone can download releases. Releases are unsigned
 
 ## CI
 
-CI runs through [GitHub Actions](https://github.com/StantonMatt/whatsapp-companion/actions); see [CI operation](ci.md).
+CI runs through [GitHub Actions](https://github.com/puigjoaco/whatsapp-companion-linux/actions); see [CI operation](ci.md).
 
 ## Feature status
 

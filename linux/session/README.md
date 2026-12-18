@@ -11,7 +11,7 @@ npm run package:session
 linux/session/install.sh
 ```
 
-This opts the local account into the launcher. It updates the menu entry and an existing login entry, installs both commands in `~/.local/bin`, and keeps the old menu and login entries under the printed build directory. It preserves an existing Companion AppImage helper as `whatsapp-companion-ctl.appimage`. The old AppImage and account data are untouched. Close any previous instance before using the new commands. To roll back, quit the new instance, restore the saved entries and helper, then reload the user manager. Keep any build directory that is still in use.
+This opts the local account into the launcher. The AppImage helper in Linux Desktop Mods uses the same command path. Do not run its install or rollback scripts while this launcher manages the commands. It updates the menu entry and an existing login entry, installs both commands in `~/.local/bin`, and keeps the old menu and login entries under the printed build directory. It preserves an existing Companion AppImage helper as `whatsapp-companion-ctl.appimage`. The old AppImage and account data are untouched. Close any previous instance before using the new commands. To roll back, quit the new instance, restore the saved entries and helper, then reload the user manager. Keep any build directory that is still in use.
 
 ## Background jobs
 

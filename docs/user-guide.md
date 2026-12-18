@@ -23,10 +23,10 @@ How to install and use WhatsApp Companion. What the app stores and sends is cove
 
 WhatsApp Companion is distributed as a Linux AppImage. It has no hosted web deployment and no automatic updater. Release files contain application code and assets, never the development machine's account data, sticker library or API keys.
 
-1. Download the AppImage from the [latest release](https://github.com/StantonMatt/whatsapp-companion/releases/latest). On GitHub the file is named `WhatsApp.Companion-<version>.AppImage` (GitHub replaces the space in the built file name `WhatsApp Companion-<version>.AppImage` with a dot).
-2. Optionally check it against the release's `SHA256SUMS` file: download both into the same folder and run `sha256sum -c SHA256SUMS --ignore-missing`.
+1. [Build from source](../README.md#build-from-source) or, when available, download the AppImage from [Releases](https://github.com/puigjoaco/whatsapp-companion-linux/releases). On GitHub the file is named `WhatsApp.Companion-<version>.AppImage` (GitHub replaces the space in the built file name `WhatsApp Companion-<version>.AppImage` with a dot).
+2. For a downloaded AppImage, optionally check it against the release's `SHA256SUMS` file: download both into the same folder and run `sha256sum -c SHA256SUMS --ignore-missing`.
 3. Install the FUSE 2 library that AppImages need. Kubuntu and Ubuntu 24.04 or newer don't include it: `sudo apt install libfuse2t64`. Without it the AppImage exits with "AppImages require FUSE to run".
-4. Make it executable and start it:
+4. Make it executable and start it. Substitute the filename of your AppImage in both commands.
 
    ```bash
    chmod +x WhatsApp.Companion-0.3.1.AppImage
@@ -37,7 +37,7 @@ WhatsApp Companion is distributed as a Linux AppImage. It has no hosted web depl
 
 Keep the AppImage in a permanent folder (for example `~/Applications`): [start at login](#tray-and-start-at-login) points to the file where it is.
 
-To update, download the newer AppImage from Releases and start it instead of the old one. Releases are unsigned. Only Linux x86_64 is tested (on Kubuntu); Windows and macOS packages are configured but not yet validated.
+To update, build or download a newer AppImage and start it instead of the old one. Releases are unsigned. Only Linux x86_64 is tested (on Kubuntu); Windows and macOS packages are configured but not yet validated.
 
 ## Link your phone
 
