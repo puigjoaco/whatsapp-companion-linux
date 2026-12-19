@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ created: [] as any[], images: [] as any[], failMenu: false }));
@@ -121,4 +122,21 @@ test('an unconsumed arm expires after three seconds and Open remains show-only',
   expect(open).not.toHaveBeenCalled(); expect(activate).toHaveBeenCalledOnce();
   menu[0].click(); menu[0].click();
   expect(open).toHaveBeenCalledTimes(2); expect(activate).toHaveBeenCalledOnce();
+});
+
+test('Plasma widget menu actions reach the app items after Plasma adds accelerator markers', () => {
+  const callbacks = { open: vi.fn(), toggleNotifications: vi.fn(), toggleStartAtLogin: vi.fn(), quit: vi.fn() };
+  createCompanionTray('/assets', { ...callbacks, activate: vi.fn(), notifications: () => false, startAtLogin: () => false });
+  const menu = mocks.created[0].setContextMenu.mock.lastCall[0];
+  const qml = readFileSync(new URL('../linux/plasma-tray/package/contents/ui/main.qml', import.meta.url), 'utf8');
+  const actions = [...qml.matchAll(/PlasmaCore\.Action \{ text: "([^"]+)";[^\n]*onTriggered: ([^\n]+?) \}/g)];
+  expect(actions.map(([, label]) => label)).toEqual(['Open WhatsApp Companion', 'Notifications', 'Start at login', 'Quit']);
+  for (const [, label, handler] of actions) {
+    if (handler === 'sni.show()') continue;
+    // KAcceleratorManager rewrites the visible text, for example to "&Quit".
+    const argument = /^root\.trigger\(text\)$/.test(handler) ? '&' + label : /^root\.trigger\("([^"]+)"\)$/.exec(handler)?.[1];
+    menu.find((item: any) => item.label === argument)?.click();
+  }
+  expect(callbacks.open).not.toHaveBeenCalled();
+  for (const callback of [callbacks.toggleNotifications, callbacks.toggleStartAtLogin, callbacks.quit]) expect(callback).toHaveBeenCalledOnce();
 });

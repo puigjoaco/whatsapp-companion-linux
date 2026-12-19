@@ -45,7 +45,8 @@ supplies the app's four DBusMenu actions, checkbox state and separators as
 `Plasmoid.contextualActions`; Plasma may add its normal widget-management
 actions. Notifications, login and Quit still invoke the app's menu callbacks.
 The fixed action labels mirror `src/main/tray.ts`; update both if that menu
-changes. Normal left-click uses the containing tray's `activate` method when
+changes. Handlers pass those fixed labels, never the action's `text`: Plasma's
+`KAcceleratorManager` rewrites it (for example to `&Quit`) before triggering. Normal left-click uses the containing tray's `activate` method when
 available, preserving its Wayland token path, with direct SNI Activate as a
 fallback outside the tray.
 
@@ -129,7 +130,9 @@ show-only invocation twice, normal Activate, the armed handshake, arm failure,
 missing arm and timeout fallback, ignoring a late acknowledgement, real QIcon
 512×512 pixmap updates, hover timing, cancel on leave, one show per entry, text
 exclusion and rejection of the drop. The app's `tests/tray.test.ts` checks the
-Open action, hidden arm, overlapping activations and three-second expiry.
+Open action, hidden arm, overlapping activations and three-second expiry, and
+that this widget's menu actions reach the app items after Plasma adds
+accelerator markers.
 `qmllint` has a local suppression for the runtime Applet's contextual-action
 list, matching the syntax used by KDE's shipped applets.
 

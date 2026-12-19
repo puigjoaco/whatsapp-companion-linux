@@ -45,15 +45,17 @@ PlasmoidItem {
 
     // Plasma intercepts right-click on tray plasmoids before their MouseArea.
     // Render the app's actual DBusMenu actions in its contextual action list.
+    // Pass fixed labels: Plasma's KAcceleratorManager rewrites each action's
+    // text (for example to "&Quit") before it can be triggered.
     // Qt tooling cannot resolve the runtime Plasma Applet attached list.
     // qmllint disable missing-property
     Plasmoid.contextualActions: [
         PlasmaCore.Action { text: "Open WhatsApp Companion"; onTriggered: sni.show() },
         PlasmaCore.Action { isSeparator: true },
-        PlasmaCore.Action { text: "Notifications"; checkable: true; checked: root.checked("Notifications"); onTriggered: root.trigger(text) },
-        PlasmaCore.Action { text: "Start at login"; checkable: true; checked: root.checked("Start at login"); onTriggered: root.trigger(text) },
+        PlasmaCore.Action { text: "Notifications"; checkable: true; checked: root.checked("Notifications"); onTriggered: root.trigger("Notifications") },
+        PlasmaCore.Action { text: "Start at login"; checkable: true; checked: root.checked("Start at login"); onTriggered: root.trigger("Start at login") },
         PlasmaCore.Action { isSeparator: true },
-        PlasmaCore.Action { text: "Quit"; onTriggered: root.trigger(text) }
+        PlasmaCore.Action { text: "Quit"; onTriggered: root.trigger("Quit") }
     ]
     // qmllint enable missing-property
     Plasmoid.onContextualActionsAboutToShow: sni.refreshMenu()
