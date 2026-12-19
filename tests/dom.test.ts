@@ -119,6 +119,56 @@ test('opaque live message IDs permit global assistance without inventing a persi
   document.querySelector('[data-icon="tail-in"]')!.setAttribute('data-icon', 'tail-out');
   expect(connector.read().messages[0].outgoing).toBe(true);
 });
+test('a conversation snapshot excludes sidebar previews and cannot distinguish per-chat unread counts', () => {
+  vi.useFakeTimers();
+  const editor = modernFixture();
+  const side = document.querySelector('#pane-side')!;
+  side.insertAdjacentHTML('beforeend', '<button aria-selected="false">A friend<small>Other preview</small><span>3 unread</span></button>');
+  const clicked = vi.fn();
+  side.addEventListener('click', clicked);
+  const connector = new DomConnector(document, () => {});
+  const read = () => snapshotSchema.parse(connector.read());
+  read(); vi.advanceTimersByTime(600);
+  const first = read();
+  expect(first).toMatchObject({ conversationOpen: true, chatId: null, messages: [{ text: 'Hi' }] });
+  expect(JSON.stringify(first)).not.toMatch(/Other preview|3 unread/);
+  const badge = side.querySelector('button span')!;
+  badge.textContent = '0 unread';
+  expect(read()).toEqual(first);
+  badge.remove();
+  expect(read()).toEqual(first);
+  expect(editor.textContent).toBe('A draft');
+  document.querySelector('#main')!.remove();
+  expect(read()).toMatchObject({ conversationOpen: false, messages: [] });
+  expect(clicked).not.toHaveBeenCalled();
+});
+test('the message window shifts and truncates text without changing chat revision', () => {
+  vi.useFakeTimers(); fixture();
+  const footer = document.querySelector('#main footer')!;
+  const append = (id: number, text: string) => {
+    const row = document.createElement('div');
+    row.dataset.id = `false_123@c.us_${id}`;
+    row.innerHTML = '<span data-testid="msg-text"></span>';
+    row.firstElementChild!.textContent = text;
+    footer.before(row);
+  };
+  for (let i = 1; i <= 29; i++) append(i, String(i));
+  const connector = new DomConnector(document, () => {});
+  connector.read(); vi.advanceTimersByTime(600);
+  const before = snapshotSchema.parse(connector.read());
+  expect(before.messages).toHaveLength(30);
+  expect(before.messages[0].text).toBe('Hi');
+  append(30, 'x'.repeat(4000) + 'Hi');
+  const after = snapshotSchema.parse(connector.read());
+  expect(after.revision).toBe(before.revision);
+  expect(after.messages.slice(0, -1)).toEqual(before.messages.slice(1));
+  expect(after.messages.at(-1)?.text).toBe('x'.repeat(4000));
+  expect(after.messages.some(message => message.text.includes('Hi'))).toBe(false);
+  const rows = document.querySelectorAll('#main [data-id]');
+  expect(rows).toHaveLength(31);
+  expect(rows[0].textContent).toBe('Hi');
+  expect(rows[30].textContent).toMatch(/Hi$/);
+});
 test('ghost text matches individual font properties and temporarily hides the real placeholder', () => {
   vi.useFakeTimers(); const editor = modernFixture(); editor.textContent = ''; editor.setAttribute('aria-placeholder', 'Type a message'); editor.tabIndex = 0;
   editor.style.cssText = 'font-family: sans-serif; font-size: 15px; font-weight: 400; letter-spacing: 0.2px';
