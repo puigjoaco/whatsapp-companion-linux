@@ -60,10 +60,17 @@ bash linux/plasma-tray/install.sh
 ```
 
 The script uses `kpackagetool6 --type Plasma/Applet --install` for first install
-and `--upgrade` thereafter. Plasma watches package-install/update notifications;
-no plasmashell, KWin or session restart is needed. Installation adds only
+and `--upgrade` thereafter. Run it from a terminal in the desktop session, not
+from a shell that overrides `XDG_DATA_HOME`; otherwise `--upgrade` fails.
+Installation adds only
 `$XDG_DATA_HOME/plasma/plasmoids/io.whatsappcompanion.tray` (normally under
 `~/.local/share`). It does not edit tray settings automatically.
+`--upgrade` uninstalls and reinstalls the package. A running Plasma 6.6 then
+removes the widget from the tray's `extraItems`, `knownItems` and `shownItems`.
+With the original entry disabled, no Companion icon remains. After every
+upgrade, re-enable the widget in Entries, then restart plasmashell
+(`systemctl --user restart plasma-plasmashell`) or log in again. Until then
+Plasma keeps running the previous QML.
 Linux application packages also include the widget, installer and this document
 under `resources/plasma-tray`. For an AppImage, extract it with
 `./WhatsApp-Companion.AppImage --appimage-extract` and run
@@ -71,11 +78,15 @@ under `resources/plasma-tray`. For an AppImage, extract it with
 
 In **System Tray Settings → Entries**:
 
-1. Enable **WhatsApp Companion (drag to open)** and choose **Always shown**.
+1. Enable **WhatsApp Companion (drag to open)** and keep **Shown when
+   relevant**. The widget hides itself while Companion is not running. Plasma
+   ignores that for **Always shown** entries, so after Quit an inert icon would
+   stay in the panel.
 2. Set the original **WhatsApp Companion** SNI entry to **Never show (disabled)**, not
    **Always hidden**. Always hidden leaves a second icon in the popup.
 3. Apply. If **Always show all entries** is enabled, turn it off; Plasma gives
-   that option priority over disabled SNI entries.
+   that option priority over disabled SNI entries, and it would also keep the
+   widget's icon after Quit.
 
 Exact configuration effect in the target system tray's
 `[Containments][<panel>][Applets][<tray>][General]` group in
@@ -83,7 +94,7 @@ Exact configuration effect in the target system tray's
 `[Containments][<tray>][General]`):
 
 - Add `io.whatsappcompanion.tray` to `extraItems` (enabled plasmoids) and
-  `shownItems`.
+  `knownItems`. Keep it out of `shownItems` and `hiddenItems`.
 - Add `WhatsApp Companion_status_icon_1` to `disabledStatusNotifiers` and
   remove that original SNI Id from `shownItems` and `hiddenItems`. Do not use `hiddenItems`
   as a substitute for disabling it.
@@ -94,8 +105,7 @@ makes. The original SNI remains registered so its badge, actions and icon can
 be mirrored. Its Id is specific to this app in Electron 44.4.5. If a future
 Electron version changes the Id, confirm the new app-specific value before
 changing settings; never disable a generic `chrome_status_icon_1` Id, which
-could affect other Electron apps. After an upgrade, disable/re-enable this
-widget in Entries if Plasma retains its prior QML component in memory.
+could affect other Electron apps.
 
 Rollback: restore the original SNI entry to **Automatic**, disable/remove the
 widget, and run `bash linux/plasma-tray/install.sh remove`. Restore **Always
