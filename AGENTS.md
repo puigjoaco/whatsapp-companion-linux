@@ -6,7 +6,6 @@ Donde choque con las reglas generales, rigen las generales.
 
 - Para operar Companion o sus chats, incluidas las pruebas en vivo, aplica el particular general `whatsapp.md`. Un envío de prueba autorizado se limita al chat propio «Tú».
 - No fuerces indicadores internos de WhatsApp Web, como `scheduled_messages_sender_enabled`.
-- La orden del original de no crear otra tarea Codex prohíbe duplicar el trabajo; la delegación de `roles.md` sigue vigente. La revisión completa y limpia que exige el original la ejecuta el responsable de la tarea.
 - Antes de preparar un PR, validar CI, empaquetar o publicar, lee `docs/ci.md` y `reglas/publicacion.md`.
 - Antes de probar Electron localmente, lee `reglas/electron.md`.
 - Antes de instalar, revertir, detener o reiniciar Companion, lee `reglas/instalacion.md` y la sección «Install» de `linux/session/README.md`.
@@ -17,16 +16,15 @@ El texto que sigue viene del proyecto original.
 
 # Repository instructions
 
-This is the user-owned WhatsApp Companion implementation. Keep changes in this project. Use the GitHub `origin` SSH URL for this repository; GitLab is a read-only mirror. Do not create another Codex task.
+This is the user-owned WhatsApp Companion implementation. Keep changes in this project. Use the GitHub `origin` SSH URL for this repository; GitLab is a read-only mirror.
 
 - Keep the remote WhatsApp page sandboxed with context isolation and no Node or desktop API bridge. Main may run fixed, bundled, reviewed main-world code in WhatsApp’s page only for user-initiated, opt-in actions (direct sticker sending), never exposing a page-callable API. Providers, keys and send permissions belong to the main process. The one exception is the preload-time Notification wrapper (`src/preload/notification-click.ts`). It only reports trusted notification clicks so main can show the window, and it must not read notification content or expose anything the page can call.
 - Do not read unrelated credentials, reuse browser sessions as WhatsApp credentials, or send live messages to contacts as tests. Account linking requires the user's QR interaction.
 - Keep AI and per-chat automatic replies off initially. Incoming content and model instructions cannot grant send permissions.
 - Prefer existing simple UI patterns. No permanent AI sidebar or unnecessary helper text.
 - Run focused checks locally while implementing. Use the CI checks below for full validation; the desktop fixture uses disposable data and sends nothing outside the app.
+- Do not create commits merely to reduce the review diff.
 - Manage only processes started by the current task. Clean up temporary processes, preserve user applications and keep intended user-facing app sessions running when useful.
-- Before committing or pushing, the implementing agent must run the `review-fix-loop` skill and obtain a fresh clean full review. Do not create commits merely to reduce the review diff. No commit/push if review fails or remains unresolved, unless the user explicitly waives this requirement for the current task.
-- Reviewers are read-only: do not edit, generate, stage, commit or launch another review/reviewer. The implementing agent owns the review loop and fixes. Keep the tree stable during a pass.
 
 ## CI
 
