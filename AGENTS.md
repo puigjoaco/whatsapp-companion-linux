@@ -2,9 +2,9 @@
 
 Aquí se desarrolla WhatsApp Companion para Linux. Publica solo en `origin` (`puigjoaco/whatsapp-companion-linux`) y recibe las actualizaciones del proyecto original por `upstream`. Conserva los remotos y las claves actuales.
 
-Donde choque con las reglas generales, rigen las generales.
+En el texto original rigen las reglas generales donde haya conflicto.
 
-- Para operar Companion o sus chats, incluidas las pruebas en vivo, aplica el particular general `whatsapp.md`. Un envío de prueba autorizado se limita al chat propio «Tú».
+- Un envío de prueba autorizado se limita al chat propio «Tú».
 - No fuerces indicadores internos de WhatsApp Web, como `scheduled_messages_sender_enabled`.
 - Antes de preparar un PR, validar CI, empaquetar o publicar, lee `docs/ci.md` y `reglas/publicacion.md`.
 - Antes de probar Electron localmente, lee `reglas/electron.md`.
