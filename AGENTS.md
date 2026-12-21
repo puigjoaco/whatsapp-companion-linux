@@ -8,7 +8,7 @@ En el texto original rigen las reglas generales donde haya conflicto.
 - No fuerces indicadores internos de WhatsApp Web, como `scheduled_messages_sender_enabled`.
 - Antes de preparar un PR, validar CI, empaquetar o publicar, lee `docs/ci.md` y `reglas/publicacion.md`.
 - Antes de probar Electron localmente, lee `reglas/electron.md`.
-- Antes de instalar, revertir, detener o reiniciar Companion, lee `reglas/instalacion.md` y la sección «Install» de `linux/session/README.md`.
+- Antes de instalar, revertir, detener o reiniciar Companion o su widget de bandeja, lee `reglas/instalacion.md` y la sección «Install» de `linux/session/README.md`.
 
 El texto que sigue viene del proyecto original.
 
