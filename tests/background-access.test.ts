@@ -3,13 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { Duplex } from 'node:stream';
 import type { BrowserWindow, WebContents } from 'electron';
 import { expect, test } from 'vitest';
-import { guardBackgroundAccess } from '../src/main/background-access';
+import { guardBackgroundAccess, type DenyReason } from '../src/main/background-access';
 
 test('background access requires an inactive window and fresh approval after intervention', async () => {
-  let focused = false, visible = true, minimized = false, busy = false, enabled = true;
+  let focused = false, visible = true, minimized = false, enabled = true, destroyed = false;
+  let busy: DenyReason | undefined;
   const win = Object.assign(new EventEmitter(), {
     isFocused: () => focused, isVisible: () => visible, isMinimized: () => minimized,
-    isDestroyed: () => false, isEnabled: () => enabled
+    isDestroyed: () => destroyed, isEnabled: () => enabled
   });
   const view = new EventEmitter();
   const replies: string[] = [];
@@ -19,29 +20,29 @@ test('background access requires an inactive window and fresh approval after int
   });
   guardBackgroundAccess(win as BrowserWindow, [view as WebContents], pipe, () => busy);
   await new Promise<void>(resolve => pipe.once('resume', resolve));
-  function check(expectation: string) {
+  function check(expectation: 'allow' | DenyReason) {
     const ticket = randomUUID();
     pipe.push(ticket + '\n');
-    expect(replies.shift()).toBe(expectation + ' ' + ticket);
+    expect(replies.shift()).toBe(expectation === 'allow' ? 'allow ' + ticket : 'deny ' + ticket + ' ' + expectation);
     return ticket;
   }
-  check('deny'); // No observed blur yet.
+  check('not-blurred'); // No observed blur yet.
   win.emit('blur');
   focused = true;
-  check('deny');
+  check('focused');
   focused = false;
   enabled = false;
-  check('deny');
+  check('dialog');
   enabled = true;
-  busy = true;
-  check('deny');
-  busy = false;
+  busy = 'draft';
+  check('draft');
+  busy = undefined;
   for (const event of ['focus', 'maximize', 'unmaximize', 'minimize', 'hide', 'close']) {
     win.emit('blur');
     const ticket = check('allow');
     win.emit(event);
     expect(replies.shift()).toBe('cancel ' + ticket);
-    check('deny');
+    check('not-blurred');
   }
   for (const type of ['mouseDown', 'mouseWheel', 'keyDown']) {
     win.emit('blur');
@@ -50,7 +51,7 @@ test('background access requires an inactive window and fresh approval after int
     expect(replies).toEqual([]);
     view.emit(type === 'keyDown' ? 'before-input-event' : 'before-mouse-event', {}, { type });
     expect(replies.shift()).toBe('cancel ' + ticket);
-    check('deny');
+    check('not-blurred');
   }
   minimized = true;
   const minimizedJob = check('allow');
@@ -60,5 +61,7 @@ test('background access requires an inactive window and fresh approval after int
   const hiddenJob = check('allow');
   win.emit('show');
   expect(replies.shift()).toBe('cancel ' + hiddenJob);
+  destroyed = true;
+  check('closing');
   pipe.destroy();
 });

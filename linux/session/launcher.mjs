@@ -57,10 +57,11 @@ function launch(executable, argv) {
     const { ticket, owner } = session;
     if (line === 'cancel ' + ticket) return revoke();
     if (session.approved) return;
-    if (line === 'deny ' + ticket) {
+    const denied = /^deny (\S+)(?: ([a-z-]+))?$/.exec(line);
+    if (denied?.[1] === ticket) {
       clearTimeout(timer);
       session = undefined;
-      return owner.end('Error: Companion is active or busy\n', () => owner.destroy());
+      return owner.end('Error: Companion is active or busy' + (denied[2] ? ' (' + denied[2] + ')' : '') + '\n', () => owner.destroy());
     }
     if (line !== 'allow ' + ticket) return;
     session.approved = true;

@@ -92,7 +92,7 @@ let ticket, active = false;
 require('node:readline').createInterface({ input:guard }).on('line', id => {
   if (ticket) guard.write('allow ' + ticket + '\\n');
   ticket = id;
-  guard.write((active ? 'deny ' : 'allow ') + ticket + '\\n');
+  guard.write((active ? 'deny ' + ticket + ' draft' : 'allow ' + ticket) + '\\n');
 });
 process.on('SIGHUP', () => {
   active = !active;
@@ -156,7 +156,7 @@ new (require('node:net').Socket)({fd:3}).setEncoding('utf8').on('data', chunk =>
       const interrupted = new Promise<void>(resolve => { job.onclose = () => resolve(); });
       process.kill(Number(running.split(' ')[1]), 'SIGHUP');
       await interrupted;
-      await expect(connect()).rejects.toThrow('active or busy');
+      await expect(connect()).rejects.toThrow('Companion is active or busy (draft)');
       process.kill(Number(running.split(' ')[1]), 'SIGHUP');
       process.kill(Number(running.split(' ')[1]), 'SIGUSR2');
       await expect.poll(()=>ctl('status')).toBe(running);

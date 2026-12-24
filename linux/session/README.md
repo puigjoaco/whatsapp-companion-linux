@@ -35,7 +35,7 @@ try {
 }
 ```
 
-Companion must be in the tray, minimized or inactive after losing focus, including while maximized. A focused window, an observed draft, an open Companion panel or another job blocks access. Focus, restoration, window state changes, native input or a 30-minute limit end access. The connection owns this job. Close only that connection. Never run `cdp-stop`, move the window or fall back to a different mode after a refusal or interruption.
+Companion must be in the tray, minimized or inactive after losing focus, including while maximized. A focused window, an observed draft, an open Companion panel or another job blocks access. A refusal adds its category, for example `Companion is active or busy (draft)`. Focus, restoration, window state changes, native input or a 30-minute limit end access. The connection owns this job. Close only that connection. Never run `cdp-stop`, move the window or fall back to a different mode after a refusal or interruption.
 
 The parent-window dialog check was verified on KWin with XWayland. On native Wayland, Electron may still report an enabled window while a dialog has focus. Avoid using this mode with a visible window there.
 

@@ -1099,9 +1099,16 @@ async function start() {
     guard.on('error', () => guard.destroy());
     guardBackgroundAccess(win, [win.webContents, remote.webContents, controls.webContents], guard, () => {
       const chat = assistant.snapshot;
-      return closing || !connectorReady || lastBoot?.phase !== 'shell' || !lastBoot.chatListReady ||
-        permissionDialogsOpen > 0 || panel !== null || Boolean(makerInputOwner || assistant.pending ||
-          chat.draft || chat.draftIssue || chat.composing || (chat.conversationOpen && !chat.ready));
+      if (closing) return 'closing';
+      if (!connectorReady || lastBoot?.phase !== 'shell' || !lastBoot.chatListReady) return 'loading';
+      if (permissionDialogsOpen > 0) return 'dialog';
+      if (panel !== null) return 'panel';
+      if (makerInputOwner) return 'sticker-maker';
+      if (assistant.pending) return 'assistant';
+      if (chat.draft || chat.draftIssue) return 'draft';
+      if (chat.composing) return 'composing';
+      if (chat.conversationOpen && !chat.ready) return 'chat-loading';
+      return undefined;
     });
   }
   // Linux can focus the empty base page after both a Wayland remap and Alt-Tab.
