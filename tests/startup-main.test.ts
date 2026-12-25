@@ -182,6 +182,25 @@ test('hidden remote failure survives error-page commit/dom-ready and retries; ma
     contents.emit('dom-ready'); vi.advanceTimersByTime(5000); expect(load).toHaveBeenCalledOnce();
   } finally { vi.useRealTimers(); }
 });
+test('a crashed remote renderer reloads WhatsApp by itself while hidden, but not after shutdown starts', async () => {
+  const contents = mocks.views[1].webContents, win = mocks.windows[0], load = vi.spyOn(contents, 'loadURL');
+  vi.useFakeTimers();
+  try {
+    win.hide();
+    contents.emit('render-process-gone', {}, { reason: 'oom' });
+    vi.advanceTimersByTime(1999); expect(load).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1); expect(load).toHaveBeenCalledExactlyOnceWith(contents.url);
+    expect(win.isVisible()).toBe(false);
+    expect(mocks.records).toContainEqual({ event: 'render-process-gone', details: { reason: 'oom' } });
+    expect(mocks.records).toContainEqual({ event: 'load-retry', details: { attempt: 1 } });
+    const message = async () => (await mocks.handlers.get('companion:status')!({ sender: mocks.views[0].webContents, senderFrame: mocks.views[0].webContents.mainFrame })).message;
+    expect(await message()).toBe('WhatsApp stopped responding. Reconnecting…');
+    connectorReady(); expect(await message()).toBe('Ready');
+    contents.emit('render-process-gone', {}, { reason: 'crashed' });
+    mocks.app.emit('before-quit', { preventDefault() {} });
+    vi.advanceTimersByTime(120_000); expect(load).toHaveBeenCalledOnce();
+  } finally { vi.useRealTimers(); }
+});
 test('main ignores aborted/subframe loads and shutdown cancels retry', () => {
   const contents = mocks.views[1].webContents, load = vi.spyOn(contents, 'loadURL');
   vi.useFakeTimers();

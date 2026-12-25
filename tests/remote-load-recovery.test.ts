@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { RemoteLoadRecovery, STALL_RELAUNCH_MARKER } from '../src/main/remote-load-recovery';
+import { CRASH_STABLE_MS, RemoteLoadRecovery, STALL_RELAUNCH_MARKER } from '../src/main/remote-load-recovery';
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -126,4 +126,28 @@ test.each([-10_000, 2, 1.5, NaN])('failure code %s is bounded and integral in di
   const { instance, options } = recovery(); instance.fail(code, true);
   const details = options.record.mock.calls[0][1];
   expect(Number.isInteger(details.code)).toBe(true); expect(details.code).toBeGreaterThanOrEqual(-1000); expect(details.code).toBeLessThanOrEqual(0);
+});
+test('a crashed renderer reloads with backoff that loads do not reset, only a crash-free period', () => {
+  const { instance, options } = recovery();
+  instance.domReady();
+  for (const [index, delay] of [2000, 5000, 15_000, 30_000, 60_000, 60_000].entries()) {
+    instance.crashed();
+    vi.advanceTimersByTime(delay - 1); expect(options.load).toHaveBeenCalledTimes(index);
+    vi.advanceTimersByTime(1); expect(options.load).toHaveBeenCalledTimes(index + 1);
+    instance.domReady();
+  }
+  vi.advanceTimersByTime(CRASH_STABLE_MS);
+  instance.crashed(); vi.advanceTimersByTime(2000); expect(options.load).toHaveBeenCalledTimes(7);
+  expect(options.record).toHaveBeenLastCalledWith('load-retry', { attempt: 1 });
+  expect(options.relaunch).not.toHaveBeenCalled(); expect(options.stop).not.toHaveBeenCalled();
+});
+test('manual navigation, closing and shutdown cancel or skip a crash reload', () => {
+  const { instance, options } = recovery();
+  instance.domReady();
+  instance.crashed(); instance.navigate(true, false); instance.domReady();
+  vi.advanceTimersByTime(120_000); expect(options.load).not.toHaveBeenCalled();
+  options.closing.mockReturnValue(true); instance.crashed(); options.closing.mockReturnValue(false);
+  vi.advanceTimersByTime(120_000); expect(options.load).not.toHaveBeenCalled();
+  instance.crashed(); instance.close();
+  vi.advanceTimersByTime(120_000); expect(options.load).not.toHaveBeenCalled();
 });

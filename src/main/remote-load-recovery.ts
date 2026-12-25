@@ -3,6 +3,8 @@ import type { StartupDetails, StartupEvent } from './startup-diagnostics';
 
 export const STALL_RELAUNCH_MARKER = '--relaunched-after-stall';
 export const remoteLoadThresholds = { stalledMs: 45_000, repeatStalledMs: 60_000, retryMs: [2000, 5000, 15_000, 30_000, 60_000] };
+// Only this long without another renderer crash restarts crash backoff.
+export const CRASH_STABLE_MS = 10 * 60_000;
 type Options = {
   load: () => void; stop: () => void; closing: () => boolean; visible: () => boolean;
   relaunch: (options: { execPath: string; args: string[] }) => void;
@@ -17,6 +19,8 @@ export class RemoteLoadRecovery {
   private failures = 0;
   private stalls = 0;
   private attempt = 0;
+  private crashes = 0;
+  private lastCrash = -Infinity;
   constructor(private options: Options, private thresholds = remoteLoadThresholds) {}
   navigate(mainFrame: boolean, sameDocument: boolean) {
     if (!mainFrame || this.inactive()) return;
@@ -45,6 +49,21 @@ export class RemoteLoadRecovery {
       this.retryTimer = undefined;
       if (!this.inactive()) this.reload();
     }, this.thresholds.retryMs[Math.min(this.failures - 1, this.thresholds.retryMs.length - 1)]);
+  }
+  // A dead renderer sends no navigation or heartbeat, so nothing else reloads it.
+  // Successful loads do not reset this backoff: a page that dies while loading
+  // must not reload every 2 s.
+  crashed() {
+    if (this.inactive()) return;
+    this.clearRetry(); this.clearStall();
+    const now = performance.now();
+    this.crashes = now - this.lastCrash >= CRASH_STABLE_MS ? 1 : Math.min(this.crashes + 1, Number.MAX_SAFE_INTEGER);
+    this.lastCrash = now;
+    this.attempt = Math.min(this.attempt + 1, Number.MAX_SAFE_INTEGER);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      if (!this.inactive()) this.reload();
+    }, this.thresholds.retryMs[Math.min(this.crashes - 1, this.thresholds.retryMs.length - 1)]);
   }
   close() { this.stopped = true; this.clearRetry(); this.clearStall(); }
   private inactive() { return this.stopped || this.options.closing(); }

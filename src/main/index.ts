@@ -583,11 +583,13 @@ async function start() {
   const isRemote = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => trustedFrame(event, remote.webContents);
   ipcMain.on('companion:notification-click', event => { if (isRemote(event)) showWindow(); });
   ipcMain.handle('companion:boot-session', event => isRemote(event) ? bootSession : null);
+  const rendererGone = 'WhatsApp stopped responding. Reconnecting…';
   ipcMain.on('companion:connector-ready', (event, raw: unknown) => {
     if (!isRemote(event) || connectorReady) return;
     const parsed = bootSessionSchema.safeParse(raw);
     if (!parsed.success || parsed.data.nonce !== bootSession.nonce || parsed.data.generation !== bootSession.generation) return;
     connectorReady = true; maybeAskNotifications();
+    if (assistant.message === rendererGone) assistant.message = 'Ready';
     // The preload deliberately drops commands during deferral. Re-establish
     // chrome and the assistant's navigation barrier after activation, even if
     // did-finish-load and every snapshot retry already happened on the splash.
@@ -1021,7 +1023,8 @@ async function start() {
     startupDiagnostics.record('render-process-gone', { reason: ['clean-exit', 'abnormal-exit', 'killed', 'crashed', 'oom', 'launch-failed', 'integrity-failure', 'memory-eviction'].includes(details.reason) ? details.reason : 'other' });
     bootSession = { nonce: randomUUID(), generation: bootSession.generation + 1 };
     startupWatchdog.navigate(bootSession); detectorSeen = false; structureLogged = false; assetFailureLogged = false; shellChromeSynced = false; connectorReady = false; lastBoot = undefined; lastDecision = undefined;
-    pickerDiagnostics.cancel(); cancelSticker(); finishMakerInput(); clearStickerShield(); assistant.suspend(); assistant.message = 'WhatsApp stopped responding. Use Reload WhatsApp to reconnect.'; publish(); chromeSync.reset(); });
+    pickerDiagnostics.cancel(); cancelSticker(); finishMakerInput(); clearStickerShield(); assistant.suspend(); assistant.message = rendererGone; publish(); chromeSync.reset();
+    remoteLoadRecovery.crashed(); });
   remote.webContents.on('did-fail-provisional-load', (_event, code, _description, _url, mainFrame) => remoteLoadRecovery.fail(code, mainFrame, true));
   remote.webContents.on('did-fail-load', (_event, code, _description, _url, mainFrame) => {
     remoteLoadRecovery.fail(code, mainFrame);
