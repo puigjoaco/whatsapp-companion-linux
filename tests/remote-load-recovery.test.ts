@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { CRASH_STABLE_MS, RemoteLoadRecovery, STALL_RELAUNCH_MARKER } from '../src/main/remote-load-recovery';
+import { CRASH_STABLE_MS, RemoteLoadRecovery, SILENT_CHECKS, STALL_RELAUNCH_MARKER } from '../src/main/remote-load-recovery';
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 function recovery(args = ['app', '--fixture', '--data-dir=/disposable', '--hidden'], visible = false, env: NodeJS.ProcessEnv = {}) {
   const options = { args, visible: () => visible, env, execPath: '/mount/companion/companion', closing: vi.fn(() => false),
-    load: vi.fn(() => instance.navigate(true, false)), stop: vi.fn(), relaunch: vi.fn(), record: vi.fn() };
+    load: vi.fn(() => instance.navigate(true, false)), stop: vi.fn(), relaunch: vi.fn(), record: vi.fn(), kill: vi.fn(), held: vi.fn(() => false) };
   const instance = new RemoteLoadRecovery(options);
   instance.navigate(true, false);
   return { instance, options };
@@ -164,4 +164,34 @@ test('manual navigation, closing and shutdown cancel or skip a crash reload', ()
   vi.advanceTimersByTime(120_000); expect(options.load).not.toHaveBeenCalled();
   instance.crashed(); instance.close();
   vi.advanceTimersByTime(120_000); expect(options.load).not.toHaveBeenCalled();
+});
+test('a page that stops reporting for five minutes is ended once, and the crash path loads it again', () => {
+  const { instance, options } = recovery(); instance.commit(200);
+  for (let minute = 0; minute < 60; minute++) { instance.reported(); vi.advanceTimersByTime(60_000 - 1); instance.reported(); }
+  expect(options.kill).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(SILENT_CHECKS * 60_000 - 1); expect(options.kill).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1); expect(options.kill).toHaveBeenCalledOnce(); expect(options.record).toHaveBeenCalledExactlyOnceWith('page-stuck', {});
+  vi.advanceTimersByTime(3_600_000); expect(options.kill).toHaveBeenCalledOnce(); // Not again until the page reports.
+  instance.crashed(); vi.advanceTimersByTime(2000); expect(options.load).toHaveBeenCalledOnce();
+});
+test('a reload does not hide a stuck page, even when Companion may not relaunch again; a page that still reports is left alone', () => {
+  for (const alive of [false, true]) {
+    const { instance, options } = recovery([STALL_RELAUNCH_MARKER]); instance.commit(200); instance.reported();
+    instance.navigate(true, false); // Never commits: the new document waits for the same process.
+    for (let minute = 0; minute < 6; minute++) { vi.advanceTimersByTime(60_000); if (alive) instance.reported(); }
+    expect(options.kill).toHaveBeenCalledTimes(alive ? 0 : 1); expect(options.relaunch).not.toHaveBeenCalled();
+    instance.close();
+  }
+});
+test.each(['new document', 'failed load', 'crash', 'close', 'closing gate', 'held page'] as const)('silence is not a stuck page after or during: %s', reason => {
+  const { instance, options } = recovery(); instance.commit(200); instance.reported(); vi.advanceTimersByTime(4 * 60_000);
+  if (reason === 'new document') { instance.navigate(true, false); instance.commit(200); }
+  if (reason === 'failed load') { instance.fail(-106, true); options.load.mockImplementation(() => {}); }
+  if (reason === 'crash') { instance.crashed(); options.load.mockImplementation(() => {}); }
+  if (reason === 'close') instance.close();
+  if (reason === 'closing gate') options.closing.mockReturnValue(true);
+  if (reason === 'held page') options.held.mockReturnValue(true);
+  vi.advanceTimersByTime(3_600_000); expect(options.kill).not.toHaveBeenCalled();
+  if (reason !== 'held page') return;
+  options.held.mockReturnValue(false); vi.advanceTimersByTime(5 * 60_000); expect(options.kill).toHaveBeenCalledOnce();
 });

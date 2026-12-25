@@ -287,7 +287,8 @@ Companion starts with a lightweight isolated detector and defers overlays, messa
 If a recognized loading splash remains for at least 60 seconds with no phase or coarse progress change for at least 30 seconds, Companion can reload WhatsApp normally.
 
 - Recovery requires fresh authenticated heartbeats, an online page and no pending app action or permission dialog. It also works while Companion is in the tray.
-- It allows at most two automatic reloads, at least 120 seconds apart. The count starts again once WhatsApp has stayed loaded for ten minutes. Unknown markup or missing heartbeats never trigger recovery.
+- It allows at most two automatic reloads, at least 120 seconds apart. The count starts again once WhatsApp has stayed loaded for ten minutes. Unknown markup never triggers recovery.
+- If WhatsApp's page gets stuck and stops reporting for about five minutes, also in the tray, Companion ends that page and loads WhatsApp again. Text you had not sent there is lost.
 - Reload preserves cookies and storage. After the budget is used, use **Reload WhatsApp** if needed.
 
 If the app reports that it could not start, see [Recovery](data-and-privacy.md#recovery).

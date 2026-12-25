@@ -227,7 +227,9 @@ async function start() {
   // Set the partition default before creating the view, including worker/network use.
   // Electron 44 exposes no UA metadata parameter; its Chromium client hints remain unchanged.
   remoteSession.setUserAgent(userAgent);
-  const remote = new WebContentsView({ webPreferences: { preload: join(root, 'remote.cjs'), session: remoteSession, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, spellcheck: true, backgroundThrottling: false } });
+  // WhatsApp has its own dialogs. A native alert would hold the page still, as if it were stuck.
+  const remote = new WebContentsView({ webPreferences: { preload: join(root, 'remote.cjs'), session: remoteSession, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, spellcheck: true, disableDialogs: true, backgroundThrottling: false } });
+  let agentConnected = false;
   // Armed automatic replies need the page to scroll to new messages. Like an action under way, they keep it drawing.
   const trayRest = new TrayRest(remote.webContents, () => acting() ||
     Object.values(store.state.auto).some(rules => rules.enabled && !rules.paused));
@@ -603,7 +605,10 @@ async function start() {
   const isLocal = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => trustedFrame(event, controls.webContents, true);
   const isRemote = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => trustedFrame(event, remote.webContents);
   ipcMain.on('companion:notification-click', event => { if (isRemote(event)) showWindow(); });
-  ipcMain.handle('companion:boot-session', event => isRemote(event) ? bootSession : null);
+  ipcMain.handle('companion:boot-session', event => {
+    if (!isRemote(event)) return null;
+    remoteLoadRecovery.reported(); return bootSession;
+  });
   const rendererGone = 'WhatsApp stopped responding. Reconnecting…', loadFailed = 'WhatsApp could not load. Check your connection and use Reload WhatsApp.';
   ipcMain.on('companion:connector-ready', (event, raw: unknown) => {
     if (!isRemote(event) || connectorReady) return;
@@ -624,6 +629,7 @@ async function start() {
   });
   ipcMain.on('companion:boot-heartbeat', (event, raw: unknown) => {
     if (!isRemote(event) || win.isDestroyed()) return;
+    remoteLoadRecovery.reported(); // A document that is about to leave is alive too.
     const result = startupWatchdog.accept(raw, performance.now(), { closing,
       busy: acting() });
     if (!result) return;
@@ -1025,9 +1031,12 @@ async function start() {
   const remoteLoadRecovery = new RemoteLoadRecovery({
     load: () => { void remote.webContents.loadURL(remoteURL).catch(() => {}); }, stop: () => remote.webContents.stop(),
     closing: () => closing || remote.webContents.isDestroyed(), visible: () => !win.isDestroyed() && win.isVisible(),
+    held: () => agentConnected, // It may pause the page on purpose.
+    // Not forcefullyCrashRenderer: it would dump the page's whole memory to disk. A pid of 0 would mean this process group.
+    kill: () => { try { const pid = remote.webContents.getOSProcessId(); if (pid > 0) process.kill(pid, 'SIGKILL'); } catch { /* Already gone. */ } },
     execPath: process.execPath, args: process.argv.slice(1), env: process.env,
     relaunch: options => { app.relaunch(options); app.quit(); }, record: (event, details) => startupDiagnostics.record(event, details)
-  }, fixtureStartupStall ? { stalledMs: 1500, repeatStalledMs: 2000, retryMs: [200, 500, 1000] } : undefined);
+  }, fixtureStartupStall ? { stalledMs: 1500, repeatStalledMs: 2000, retryMs: [200, 500, 1000], silentMs: 60_000 } : undefined);
   remote.webContents.on('did-start-navigation', details => {
     // The page started this one (main's have no initiator) and will-navigate is
     // about to block it, so the document stays with its session. Not for about:
@@ -1159,7 +1168,7 @@ async function start() {
       if (chat.composing) return 'composing';
       if (chat.conversationOpen && !chat.ready) return 'chat-loading';
       return undefined;
-    }, connected => trayRest.agent(connected));
+    }, connected => { agentConnected = connected; trayRest.agent(connected); });
   }
   // Linux can focus the empty base page after both a Wayland remap and Alt-Tab.
   // Restore the user's last view, even with Settings open over the composer.

@@ -201,6 +201,28 @@ test('a crashed remote renderer reloads WhatsApp by itself while hidden, but not
     vi.advanceTimersByTime(120_000); expect(load).toHaveBeenCalledOnce();
   } finally { vi.useRealTimers(); }
 });
+test('a WhatsApp page that goes silent in the tray has its process ended and loads again', () => {
+  expect(mocks.views[1].options.webPreferences.disableDialogs).toBe(true); // An open alert would silence it too.
+  const contents = mocks.views[1].webContents, win = mocks.windows[0], load = vi.spyOn(contents, 'loadURL');
+  const kill = vi.spyOn(process, 'kill').mockImplementation(() => { contents.emit('render-process-gone', {}, { reason: 'killed' }); return true; });
+  contents.getOSProcessId = () => 4321; const first = bootSession();
+  vi.useFakeTimers();
+  try {
+    win.close(); shellHeartbeat(); vi.advanceTimersByTime(4 * 60_000);
+    // A document that is about to leave still answers, with a session the watchdog no longer takes.
+    mocks.ipc.emit('companion:boot-heartbeat', bootEvent(), { ...first, generation: first.generation + 1, phase: 'shell', progress: null, visible: true, online: true });
+    vi.advanceTimersByTime(5 * 60_000 - 1); expect(kill).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1); expect(kill).toHaveBeenCalledExactlyOnceWith(4321, 'SIGKILL');
+    expect(mocks.records).toContainEqual({ event: 'page-stuck', details: {} });
+    vi.advanceTimersByTime(2000); expect(load).toHaveBeenCalledExactlyOnceWith(contents.url); expect(win.isVisible()).toBe(false);
+    // A document that hangs before its first heartbeat has already asked for its session.
+    contents.emit('did-navigate', {}, contents.url, 200); bootSession();
+    vi.advanceTimersByTime(5 * 60_000); expect(kill).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(5000); contents.emit('did-navigate', {}, contents.url, 200);
+    contents.getOSProcessId = () => 0; shellHeartbeat(); vi.advanceTimersByTime(5 * 60_000);
+    expect(mocks.records.filter(record => record.event === 'page-stuck')).toHaveLength(3); expect(kill).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); kill.mockRestore(); }
+});
 test('an HTTP error answer from WhatsApp is retried while hidden and its notice clears once WhatsApp loads', async () => {
   const contents = mocks.views[1].webContents, win = mocks.windows[0], load = vi.spyOn(contents, 'loadURL').mockResolvedValue(undefined);
   const answer = (status: number) => { contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false }); contents.emit('did-navigate', {}, contents.url, status); contents.emit('dom-ready'); contents.emit('did-finish-load'); };
