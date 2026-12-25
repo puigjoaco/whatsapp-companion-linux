@@ -42,7 +42,10 @@ void ipcRenderer.invoke('companion:boot-session').then(raw => {
   bootSession = session.data;
   detector.start();
 }).catch(() => { detector.stop(); if (!disposed) ipcRenderer.send('companion:boot-error'); });
-window.addEventListener('beforeunload', () => {
+// Not beforeunload: it also fires when main then blocks the navigation or the
+// page refuses to leave, and this document stays. Until pagehide, main's new
+// boot session already keeps a leaving document from acting.
+window.addEventListener('pagehide', () => {
   disposed = true; detector.stop();
   document.removeEventListener('DOMContentLoaded', startConnector);
   try { connector?.stop(); } catch { /* Main owns view disposal. */ }

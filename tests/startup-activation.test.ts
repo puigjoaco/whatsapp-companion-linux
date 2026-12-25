@@ -12,7 +12,7 @@ const session = { nonce: '00000000-0000-4000-8000-000000000001', generation: 1 }
 beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); vi.useFakeTimers();
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ width: 100, height: 100 } as DOMRect); });
 afterEach(() => {
-  window.dispatchEvent(new Event('beforeunload'));
+  window.dispatchEvent(new Event('pagehide'));
   expect(vi.getTimerCount()).toBe(0);
   vi.useRealTimers(); vi.restoreAllMocks(); document.body.replaceChildren();
 });

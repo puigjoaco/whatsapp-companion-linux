@@ -15,7 +15,7 @@ beforeEach(() => {
   document.body.replaceChildren(); mocks.invoke.mockResolvedValue(mocks.session);
 });
 afterEach(() => {
-  window.dispatchEvent(new Event('beforeunload'));
+  window.dispatchEvent(new Event('pagehide'));
   expect(vi.getTimerCount()).toBe(0);
   vi.useRealTimers(); vi.restoreAllMocks(); document.body.replaceChildren();
 });
@@ -81,7 +81,7 @@ test('unknown document at the 20s cap logs expiry and waits for a document body'
 test('unload cancels activation waiting for the document body after the cap', async () => {
   vi.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
   const body = vi.spyOn(document, 'body', 'get').mockReturnValue(null as unknown as HTMLElement);
-  await load(); vi.advanceTimersByTime(20_000); window.dispatchEvent(new Event('beforeunload'));
+  await load(); vi.advanceTimersByTime(20_000); window.dispatchEvent(new Event('pagehide'));
   body.mockRestore(); document.dispatchEvent(new Event('DOMContentLoaded')); vi.advanceTimersByTime(22_000);
   expect(mocks.start).not.toHaveBeenCalled();
 });
@@ -105,9 +105,22 @@ test('commands become available before the one-shot current-session readiness an
   expect(mocks.start.mock.invocationCallOrder[0]).toBeLessThan(mocks.command.mock.invocationCallOrder[0]);
   vi.advanceTimersByTime(22_000);
   expect(mocks.send.mock.calls.filter(([channel]) => channel === 'companion:connector-ready')).toHaveLength(1);
-  window.dispatchEvent(new Event('beforeunload'));
+  window.dispatchEvent(new Event('pagehide'));
   command({}, { type: 'snapshot', nonce: mocks.session.nonce });
   expect(mocks.command).toHaveBeenCalledOnce();
+});
+test('an unload the page or main cancels keeps the connector and heartbeats; the real unload ends both', async () => {
+  document.body.innerHTML = '<div id="pane-side"></div>'; await load();
+  const command = mocks.on.mock.calls.find(([channel]) => channel === 'companion:command')![1];
+  const heartbeats = () => mocks.send.mock.calls.filter(([channel]) => channel === 'companion:boot-heartbeat').length;
+  window.dispatchEvent(new Event('beforeunload'));
+  expect(mocks.stop).not.toHaveBeenCalled();
+  const before = heartbeats(); vi.advanceTimersByTime(4000); expect(heartbeats()).toBe(before + 2);
+  command({}, { type: 'clear' }); expect(mocks.command).toHaveBeenCalledOnce();
+  window.dispatchEvent(new Event('pagehide'));
+  expect(mocks.stop).toHaveBeenCalledOnce();
+  vi.advanceTimersByTime(4000); expect(heartbeats()).toBe(before + 2);
+  command({}, { type: 'clear' }); expect(mocks.command).toHaveBeenCalledOnce();
 });
 test.each(['shell', 'login', 'blocked', 'unknown', 'splash'])('%s activation announces command readiness independently of shell detection', async phase => {
   const markup = { shell: '<div id="pane-side"></div>', login: '<div data-testid="qrcode"></div>', blocked: '<div data-testid="account-warning"></div>', unknown: '', splash: '<div id="initial_startup"></div>' };
@@ -120,7 +133,7 @@ test('a boot handshake resolving after unload cannot start a detector or announc
   let resolve!: (session: typeof mocks.session) => void;
   mocks.invoke.mockReturnValue(new Promise(done => { resolve = done; }));
   document.body.innerHTML = '<div id="pane-side"></div>';
-  await load(); window.dispatchEvent(new Event('beforeunload'));
+  await load(); window.dispatchEvent(new Event('pagehide'));
   resolve(mocks.session); await Promise.resolve();
   vi.advanceTimersByTime(22_000);
   expect(mocks.start).not.toHaveBeenCalled(); expect(mocks.send).not.toHaveBeenCalled();
@@ -128,7 +141,7 @@ test('a boot handshake resolving after unload cannot start a detector or announc
 test('a replacement document independently handshakes and announces its new generation', async () => {
   document.body.innerHTML = '<div id="pane-side"></div>'; await load();
   const oldCommand = mocks.on.mock.calls.find(([channel]) => channel === 'companion:command')![1];
-  window.dispatchEvent(new Event('beforeunload'));
+  window.dispatchEvent(new Event('pagehide'));
   const next = { nonce: '00000000-0000-4000-8000-000000000002', generation: 2 };
   vi.resetModules(); mocks.invoke.mockResolvedValue(next);
   await load();

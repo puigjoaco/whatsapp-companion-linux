@@ -373,6 +373,61 @@ test('in-page navigation retains the active document session and connector inste
   expect(bootSession()).toEqual(current); expect(snapshotRequests()).toHaveLength(0);
   await expectManualNotice();
 });
+// Electron emits did-start-navigation first, then will-navigate for the same
+// navigation, except for about: pages, which commit without asking.
+function pageNavigation(url: string) {
+  const contents = mocks.views[1].webContents, preventDefault = vi.fn();
+  const details = { url, isMainFrame: true, isSameDocument: false, initiator: contents.mainFrame, preventDefault };
+  contents.emit('did-start-navigation', details);
+  if (!url.startsWith('about:')) contents.emit('will-navigate', details, url);
+  return preventDefault.mock.calls.length > 0;
+}
+test.each([
+  [false, 'https://example.com/'], [false, 'mailto:someone@example.com'], [true, 'https://example.com/'], [true, 'http://web.whatsapp.com/'],
+  [true, 'https://web.whatsapp.com.example.com/'], [true, 'https://xn--a.example/'], [true, 'mailto:someone@example.com'], [true, 'tel:+10000000000'], [true, 'whatsapp://send?text=a']
+])('a blocked page navigation leaves WhatsApp as it was (live: %s, %s)', async (live, url) => {
+  if (live) await restart({ live });
+  const contents = mocks.views[1].webContents, session = bootSession(), load = vi.spyOn(contents, 'loadURL');
+  connectorReady(); acknowledgeSnapshot(); shellHeartbeat();
+  contents.emit('page-title-updated', {}, '(3) WhatsApp');
+  const before = localStatus(), images = mocks.trays[0].setImage.mock.calls.length;
+  expect(before.chat).toMatchObject({ name: 'Alex', ready: true });
+  contents.send.mockClear(); mocks.records.length = 0;
+  vi.useFakeTimers();
+  try {
+    expect(pageNavigation(url)).toBe(true);
+    expect(bootSession()).toEqual(session); expect(localStatus()).toEqual(before);
+    expect(mocks.trays[0].setImage).toHaveBeenCalledTimes(images);
+    vi.advanceTimersByTime(120_000);
+    expect(contents.stop).not.toHaveBeenCalled(); expect(load).not.toHaveBeenCalled(); expect(mocks.app.relaunch).not.toHaveBeenCalled();
+    expect(contents.send).not.toHaveBeenCalled(); expect(mocks.records).toEqual([]);
+  } finally { vi.useRealTimers(); }
+});
+test('assistance resumes when the page refuses a reload, and is left alone when it refuses its own navigation', async () => {
+  const contents = mocks.views[1].webContents, session = bootSession();
+  vi.spyOn(contents, 'loadURL').mockRejectedValue(new Error('ERR_ABORTED'));
+  connectorReady(); acknowledgeSnapshot(); contents.send.mockClear();
+  contents.emit('will-prevent-unload', {}); expect(contents.send).not.toHaveBeenCalled();
+  mocks.menus.at(-1)[0].submenu.find((item: any) => item.label === 'Reload WhatsApp').click();
+  expect(localStatus().chat).toMatchObject({ name: '', ready: false }); expect(snapshotRequests()).toHaveLength(0);
+  contents.emit('will-prevent-unload', {});
+  expect(bootSession()).toEqual(session); expect(snapshotRequests()).toHaveLength(1);
+  acknowledgeSnapshot(); expect(localStatus().chat).toMatchObject({ name: 'Alex', ready: true });
+});
+test.each([[false, 'same page'], [true, 'same page'], [false, 'about:blank'], [true, 'about:blank'], [false, 'started by main']])('a navigation that may commit still ends the old session at once and recovers a stall (live: %s, %s)', async (live, target) => {
+  if (live) await restart({ live });
+  const contents = mocks.views[1].webContents, prior = bootSession();
+  connectorReady(); acknowledgeSnapshot(); shellHeartbeat();
+  vi.useFakeTimers();
+  try {
+    if (target === 'started by main') contents.emit('did-start-navigation', { url: 'companion-fixture-stall://startup/', isMainFrame: true, isSameDocument: false, initiator: null });
+    else expect(pageNavigation(target === 'same page' ? contents.url : target)).toBe(false);
+    expect(bootSession()).toMatchObject({ generation: prior.generation + 1 }); expect(bootSession().nonce).not.toBe(prior.nonce);
+    expect(localStatus().chat).toMatchObject({ name: '', ready: false });
+    contents.send.mockClear(); connectorReady(prior); expect(snapshotRequests()).toHaveLength(0);
+    vi.advanceTimersByTime(45_000); expect(contents.stop).toHaveBeenCalledOnce();
+  } finally { vi.useRealTimers(); }
+});
 test('real main wiring authenticates boot sender/frame/origin and changes nonce on document navigation only', () => {
   const valid = bootSession(); expect(valid.generation).toBe(1);
   const session = mocks.handlers.get('companion:boot-session')!;
@@ -689,7 +744,7 @@ test.each(['refinement', 'automatic suggestion', 'continuation'] as const)('%s s
     expect(connector['pending']).toBeUndefined();
     expect(events.some(event => event.channel === 'companion:event' && event.payload.type === 'applied')).toBe(true);
   } finally {
-    window.dispatchEvent(new Event('beforeunload'));
+    window.dispatchEvent(new Event('pagehide'));
     delete (globalThis as any).fixtureGenerationDelayMs;
     document.execCommand = previousInsert;
     delete (document as any).visibilityState; delete (navigator as any).onLine;

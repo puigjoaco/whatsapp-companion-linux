@@ -974,6 +974,12 @@ async function start() {
       }
     } catch { assistant.message = 'A local update could not be saved. Check disk space and the data directory.'; publish(); }
   });
+  // The only URLs the remote page may navigate itself to; will-navigate blocks
+  // the rest, and did-start-navigation, which Electron emits first, must agree.
+  const remoteMayOpen = (url: string) => {
+    try { return fixture ? url === remoteURL : new URL(url).origin === 'https://web.whatsapp.com'; }
+    catch { return false; } // Chromium may accept a URL that Node cannot parse.
+  };
   for (const contents of [win.webContents, controls.webContents, remote.webContents]) {
     contents.setWindowOpenHandler(({ url }) => {
       if (contents === remote.webContents && /^https?:\/\//.test(url)) {
@@ -993,7 +999,7 @@ async function start() {
     });
     contents.on('will-attach-webview', event => event.preventDefault());
     contents.on('will-navigate', (event, url) => {
-      if (contents !== remote.webContents ? url !== uiURL : fixture ? url !== remoteURL : new URL(url).origin !== 'https://web.whatsapp.com') event.preventDefault();
+      if (contents !== remote.webContents ? url !== uiURL : !remoteMayOpen(url)) event.preventDefault();
     });
   }
   installRemotePermissions(remote.webContents, fixture ? remoteURL : undefined, async () => {
@@ -1014,6 +1020,11 @@ async function start() {
     relaunch: options => { app.relaunch(options); app.quit(); }, record: (event, details) => startupDiagnostics.record(event, details)
   }, fixtureStartupStall ? { stalledMs: 1500, repeatStalledMs: 2000, retryMs: [200, 500, 1000] } : undefined);
   remote.webContents.on('did-start-navigation', details => {
+    // The page started this one (main's have no initiator) and will-navigate is
+    // about to block it, so the document stays with its session. Not for about:
+    // pages: Electron emits no will-navigate for them, so nothing blocks them and
+    // they do replace the document.
+    if (details.isMainFrame && !details.isSameDocument && details.initiator && !details.url.startsWith('about:') && !remoteMayOpen(details.url)) return;
     remoteLoadRecovery.navigate(details.isMainFrame, details.isSameDocument);
     if (!details.isMainFrame || details.isSameDocument || closing) return;
     tray?.setUnreadCount(0);
@@ -1022,6 +1033,9 @@ async function start() {
     startupDiagnostics.record('remote-navigation', { generation: bootSession.generation });
     chromeSync.reset(); pickerDiagnostics.cancel(); cancelSticker(); finishMakerInput(); clearStickerShield(); publish(); assistant.suspend();
   });
+  // A reload suspends the assistant first. If the page then refuses to leave,
+  // no navigation starts and nothing else would resume it.
+  remote.webContents.on('will-prevent-unload', () => { if (connectorReady && !assistant.snapshot.conversationOpen) assistant.refresh(true); });
   remote.webContents.on('did-start-loading', () => chromeSync.reset());
   remote.webContents.on('destroyed', () => { chromeSync.reset(); remoteLoadRecovery.close(); });
   const controlsCrashes = new CrashBackoff();

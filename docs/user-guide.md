@@ -260,6 +260,7 @@ Ordinary messaging, attachments, emoji, playback and other media stay with Whats
 
 - Downloads use a save dialog; microphone/camera capture asks for permission.
 - Links open in your browser after a confirmation. Tick **Don’t ask again in this chat** to open that chat’s links directly, or turn off **Ask before opening links** in Settings for all chats. **Ask in all chats** clears the per-chat exceptions.
+- A link that would replace WhatsApp in its own window is blocked, and WhatsApp stays as it was.
 - Once the signed-in chat list is ready and the window is visible, Companion asks once about desktop notifications and remembers Allow or Deny. Change that answer anytime with **Notifications** in the tray menu.
 - WhatsApp's main frame can copy images and text through Chromium's sanitized clipboard-write permission without a shell prompt; clipboard reads and unsanitized writes remain denied.
 - Calling/native-client parity is not established.
