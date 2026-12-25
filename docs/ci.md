@@ -4,16 +4,17 @@ Push to `origin` (`puigjoaco/whatsapp-companion-linux`) on GitHub. Fetch updates
 GitLab is a read-only mirror with CI/CD and schedules disabled. CI never uses
 provider keys or real WhatsApp sessions and never deploys or restarts the service.
 
-- Non-draft PRs targeting `main` run `fast`; source pushes to `main` run `fast`.
+- Non-draft PRs targeting `main` and all pushes to `main` run `fast`.
   Other branch pushes, tag pushes and draft PR updates do not run checks.
 - `fast` tests the CI path filter, installs dependencies without the Electron
   binary, checks TypeScript and whitespace across the whole PR/push diff, runs
   the full unit/fixture integration suite with two workers, and builds. Unit
   fixtures use `/dev/shm` for disposable temporary profiles.
-- Documentation-only main pushes (`**/*.md` and `docs/**`) are filtered before
-  the workflow starts. Ready PRs always get a successful `fast` check; for
-  documentation-only PRs, the diff step skips dependency installation and the
-  remaining checks. Missing diff revisions fail closed.
+- Pushes to `main` run every `fast` check, also when they only change
+  documentation, so a green commit there was tested. Ready PRs always get a
+  `fast` result; for documentation-only PRs (`**/*.md` and `docs/**`), the diff
+  step skips dependency installation and the remaining checks. Missing diff
+  revisions fail closed.
 - `ci:full` adds `full` after `fast` on source PRs. It runs sandboxed Electron
   desktop fixtures under Xvfb (15-minute limit), then packages an unsigned Linux
   AppImage with `--publish never`. Keep the label on composer/renderer and

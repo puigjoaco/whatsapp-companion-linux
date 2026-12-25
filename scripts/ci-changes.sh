@@ -12,8 +12,9 @@ if [[ "$CI_CHECK_BASE" =~ ^0+$ ]]; then
 fi
 export CI_CHECK_BASE
 
-# A manual dispatch always runs both jobs, even for documentation changes.
-if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+# Pushes and manual dispatches always run the checks, even for documentation
+# changes: a green commit on main must mean that it was tested.
+if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
   if git diff --quiet "$CI_CHECK_BASE" "${GITHUB_SHA:?}" -- . ':(glob,exclude)**/*.md' ':(glob,exclude)docs/**'; then
     echo 'Documentation-only changes: skipping checks.'
     exit 0

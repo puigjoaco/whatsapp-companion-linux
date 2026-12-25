@@ -7,7 +7,7 @@ import { join, resolve, dirname } from 'node:path';
 
 const script = resolve(import.meta.dirname, 'ci-changes.sh');
 
-test('CI diff gate skips only documentation and fails closed', () => {
+test('CI diff gate skips only documentation PRs and fails closed', () => {
   const repo = mkdtempSync(join(tmpdir(), 'companion-ci-'));
   const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
   const commit = (path, content = 'text\n') => {
@@ -38,13 +38,14 @@ test('CI diff gate skips only documentation and fails closed', () => {
     const docs = commit('docs/diagram.svg');
     const source = commit('src/other.ts');
     const laterDocs = commit('docs/final.md');
-    check('push', root, markdown, false);
-    check('push', markdown, nested, false);
-    check('push', nested, docs, false);
-    check('push', docs, source, true);
-    check('push', root, laterDocs, true); // Mixed multi-commit push.
+    check('pull_request', root, markdown, false);
+    check('pull_request', markdown, nested, false);
+    check('pull_request', nested, docs, false);
+    check('pull_request', docs, source, true);
     check('pull_request', root, laterDocs, true); // Entire PR, not last commit.
     check('pull_request', source, laterDocs, false);
+    check('push', docs, source, true);
+    check('push', source, laterDocs, true); // Main is always tested.
     check('push', '0'.repeat(40), root, true);
     check('workflow_dispatch', root, markdown, true);
     check('workflow_dispatch', '', root, true); // Root commit also has a whitespace base.
@@ -54,7 +55,7 @@ test('CI diff gate skips only documentation and fails closed', () => {
     assert.notEqual(run('schedule', root, source).status, 0);
     git('mv', 'src/app.ts', 'docs/app.md');
     git('commit', '--quiet', '-m', 'move source to docs');
-    check('push', laterDocs, git('rev-parse', 'HEAD'), true); // Deletion remains checked.
+    check('pull_request', laterDocs, git('rev-parse', 'HEAD'), true); // Deletion remains checked.
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
