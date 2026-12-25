@@ -144,6 +144,14 @@ export class StickerInbox {
     }
     return this.commitBatch(batch, observations, migrations);
   }
+  // The stored file still has the recorded hash, size and kind. Reads by ID because
+  // additions in the current batch are not in Store.state yet.
+  private intact(sticker: Sticker) {
+    try {
+      const { bytes, animated } = this.store.stickerFiles.read(sticker.id);
+      return bytes.length === sticker.size && animated === (sticker.kind === 'animated');
+    } catch { return false; }
+  }
   private commitBatch(batch: DiscoveredSticker[], observations: DiscoveredSticker[], migrations = new Map<string, StickerFingerprint>()): boolean {
     const permanent = new Set<string>(), transient = new Set<string>();
     const capacity = new Set<string>();
@@ -161,15 +169,12 @@ export class StickerInbox {
           try {
             const size = storedSticker(sticker.image, sticker.id).bytes.length;
             const exact = state.stickers.find(s => s.id === sticker.id);
-            const duplicate = !exact && sticker.fingerprint && state.stickers.find(s => {
-              if (!s.fingerprint || !nearSticker(sticker.fingerprint!, s.fingerprint)) return false;
-              try {
-                // Includes additions in this batch, which are not in Store.state yet.
-                const verified = this.store.stickerFiles.read(s.id);
-                return verified.bytes.length === s.size && verified.animated === (s.kind === 'animated');
-              } catch { return false; }
-            });
+            const duplicate = !exact && sticker.fingerprint && state.stickers.find(s =>
+              s.fingerprint && nearSticker(sticker.fingerprint!, s.fingerprint) && this.intact(s));
             if (duplicate) duplicate.lastSeen = Math.max(duplicate.lastSeen, sticker.lastSeen);
+            // The library only references synced files, so write() would sync an unchanged file and
+            // both folders again. Store.update() still retries a folder sync that failed.
+            else if (exact && this.intact(exact)) exact.lastSeen = sticker.lastSeen;
             else {
               if (!exact && (state.stickers.length >= MAX_LIBRARY_STICKERS || state.stickers.reduce((total, s) => total + s.size, size) > MAX_LIBRARY_BYTES)) { capacity.add(sticker.id); permanent.add(sticker.id); continue; }
               // Blobs are durable and re-verified before the manifest references them.

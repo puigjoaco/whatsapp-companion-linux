@@ -212,6 +212,18 @@ test('a blob directory sync warning retries without blocking another blob or los
   expect(existsSync(blob(dir, observation('different').id))).toBe(true); expect(store.durabilityWarning).toBe(true);
   fail = false; store.stickerFiles.write(observation('different')); expect(store.durabilityWarning).toBe(false);
 });
+test('re-seeing intact known stickers saves only when they were last seen, and still retries an unconfirmed folder sync', async () => {
+  const dir = directory(), steps: string[] = [], entries = [observation(), observation('animated')]; let fail = true;
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const store = new Store(dir, step => { steps.push(step); if (fail && step.endsWith(':directory-sync')) throw new Error('sync failed'); });
+  const inbox = new StickerInbox(store, vi.fn(), vi.fn());
+  const see = async (lastSeen: number) => { steps.length = 0; for (const entry of entries) inbox.add({ ...entry, lastSeen }); expect(await inbox.flush()).toBe(true); };
+  await see(456); expect(store.durabilityWarning).toBe(true);
+  const saved = structuredClone(store.state.stickers); fail = false;
+  await see(789); expect(steps.filter(step => step.startsWith('blob:'))).toEqual(['blob:retry:directory-sync']); expect(store.durabilityWarning).toBe(false);
+  await see(790); expect(steps.filter(step => step.startsWith('blob:'))).toEqual([]); expect(steps.filter(step => step === 'manifest:write')).toHaveLength(1);
+  expect(load(dir).stickers).toEqual(saved.map(sticker => ({ ...sticker, lastSeen: 790 }))); await inbox.close();
+});
 test('post-replacement manifest warning publishes successful intake without keeping retries', async () => {
   const dir = directory(); let fail = true;
   const store = new Store(dir, step => { if (fail && step === 'manifest:directory-sync') throw new Error('sync failed'); });

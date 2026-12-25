@@ -105,7 +105,7 @@ describe('perceptual sticker intake', () => {
     expect(saved.readSticker(incoming.id).image).toBe(incoming.image);
     expect(new Store(directories.at(-1)!).state.stickers).toEqual(saved.state.stickers); await inbox.close();
   });
-  test.each(['missing', 'short', 'hash', 'symlink', 'metadata'])('healthy exact-hash rediscovery repairs a %s blob and preserves tags', async damage => {
+  test.each(['missing', 'short', 'hash', 'symlink', 'metadata', 'kind'])('healthy exact-hash rediscovery repairs a %s blob and preserves tags', async damage => {
     const saved = store(), original = sticker('original', 'keep tags');
     saved.update(state => { state.stickers.push(saved.stickerFiles.write(original)); });
     const path = join(directories.at(-1)!, 'stickers', `${original.id}.webp`);
@@ -116,7 +116,7 @@ describe('perceptual sticker intake', () => {
       const target = join(directories.at(-1)!, 'do-not-change'); writeFileSync(target, 'keep target');
       unlinkSync(path); symlinkSync(target, path);
     }
-    else saved.update(state => { state.stickers[0].size += 1; });
+    else saved.update(state => { if (damage === 'kind') state.stickers[0].kind = 'animated'; else state.stickers[0].size += 1; });
     const inbox = new StickerInbox(saved, vi.fn(), vi.fn(), decode);
     inbox.add({ ...original, searchTerms: '', lastSeen: 999 }); expect(await inbox.flush()).toBe(true);
     expect(saved.state.stickers).toHaveLength(1);
