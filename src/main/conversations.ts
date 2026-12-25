@@ -5,6 +5,11 @@ import type { Store } from './store';
 // Modern WhatsApp exposes opaque message IDs, not a conversation identifier.
 // Recognize an observed conversation through overlap, never names, text or participants.
 // These IDs scope local preferences/style ONLY. They cannot authorize a send.
+// Each flush rewrites the whole manifest, so batch new anchors for a while:
+// pending ones already count for overlap and close() drains them. A crash
+// loses at most this window; recognition survives while a saved message is
+// still visible on return.
+export const ANCHOR_FLUSH_MS = 30_000;
 export class Conversations {
   private pending = new Map<string, string[]>();
   private timer?: ReturnType<typeof setTimeout>;
@@ -26,7 +31,7 @@ export class Conversations {
     this.pending.set(id, anchors);
     if (!this.timer) this.timer = setTimeout(() => {
       try { this.flush(); } catch { this.onError(); }
-    }, 250);
+    }, ANCHOR_FLUSH_MS);
   }
   identify(snapshot: Snapshot): string | null {
     if (!snapshot.conversationOpen) return null;

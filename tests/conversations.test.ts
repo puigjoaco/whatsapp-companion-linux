@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Store } from '../src/main/store';
-import { Conversations } from '../src/main/conversations';
+import { ANCHOR_FLUSH_MS, Conversations } from '../src/main/conversations';
 import { emptySnapshot, actionSchema, snapshotSchema, type Snapshot } from '../src/shared/model';
 import { resolveSettings, setPreferences, resetPreferences } from '../src/core/settings';
 import { buildPrompt } from '../src/main/providers';
@@ -85,11 +85,26 @@ test('anchor observations coalesce, remain usable for overlap before flush and d
     const update = vi.spyOn(store, 'update');
     expect(registry.identify(snapshot(['FIRST001', 'SECOND001']))).toBe(first);
     expect(registry.identify(snapshot(['SECOND001', 'THIRD001']))).toBe(first);
-    expect(update).not.toHaveBeenCalled(); await vi.advanceTimersByTimeAsync(250);
+    expect(update).not.toHaveBeenCalled(); await vi.advanceTimersByTimeAsync(ANCHOR_FLUSH_MS);
     expect(update).toHaveBeenCalledTimes(1); expect(store.state.conversations[first]).toHaveLength(3);
     registry.identify(snapshot(['THIRD001', 'FOURTH001'])); registry.close();
     expect(update).toHaveBeenCalledTimes(2); expect(new Store(dir).state.conversations[first]).toHaveLength(4);
     expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
+
+test('messages arriving a second apart share one manifest write per flush window', async () => {
+  vi.useFakeTimers();
+  try {
+    const { registry, store } = setup(), first = registry.identify(snapshot(['MSG000']))!;
+    const update = vi.spyOn(store, 'update');
+    for (let i = 1; i <= 20; i++) {
+      expect(registry.identify(snapshot([`MSG${String(i - 1).padStart(3, '0')}`, `MSG${String(i).padStart(3, '0')}`]))).toBe(first);
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    expect(update).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(ANCHOR_FLUSH_MS);
+    expect(update).toHaveBeenCalledTimes(1); expect(store.state.conversations[first]).toHaveLength(21);
   } finally { vi.useRealTimers(); }
 });
 
