@@ -5,6 +5,17 @@ export const STALL_RELAUNCH_MARKER = '--relaunched-after-stall';
 export const remoteLoadThresholds = { stalledMs: 45_000, repeatStalledMs: 60_000, retryMs: [2000, 5000, 15_000, 30_000, 60_000] };
 // Only this long without another renderer crash restarts crash backoff.
 export const CRASH_STABLE_MS = 10 * 60_000;
+export class CrashBackoff {
+  private crashes = 0;
+  private last = -Infinity;
+  constructor(private retryMs = remoteLoadThresholds.retryMs) {}
+  next() {
+    const now = performance.now();
+    this.crashes = now - this.last >= CRASH_STABLE_MS ? 1 : Math.min(this.crashes + 1, this.retryMs.length);
+    this.last = now;
+    return this.retryMs[this.crashes - 1];
+  }
+}
 type Options = {
   load: () => void; stop: () => void; closing: () => boolean; visible: () => boolean;
   relaunch: (options: { execPath: string; args: string[] }) => void;
@@ -19,9 +30,8 @@ export class RemoteLoadRecovery {
   private failures = 0;
   private stalls = 0;
   private attempt = 0;
-  private crashes = 0;
-  private lastCrash = -Infinity;
-  constructor(private options: Options, private thresholds = remoteLoadThresholds) {}
+  private crashBackoff: CrashBackoff;
+  constructor(private options: Options, private thresholds = remoteLoadThresholds) { this.crashBackoff = new CrashBackoff(thresholds.retryMs); }
   navigate(mainFrame: boolean, sameDocument: boolean) {
     if (!mainFrame || this.inactive()) return;
     this.clearRetry();
@@ -32,7 +42,10 @@ export class RemoteLoadRecovery {
   }
   commit(httpResponseCode: number) {
     this.clearStall();
-    if (!this.failed && httpResponseCode >= 200 && httpResponseCode < 400) this.success();
+    if (this.failed || this.inactive()) return;
+    // An HTTP error answer commits and reaches dom-ready like a page, but WhatsApp is not in it.
+    if (httpResponseCode >= 400) this.retry({ status: Math.min(httpResponseCode, 599) });
+    else if (httpResponseCode >= 200) this.success();
   }
   domReady() { this.clearStall(); if (!this.failed) this.success(); }
   fail(code: number, mainFrame: boolean, provisional = false) {
@@ -40,30 +53,30 @@ export class RemoteLoadRecovery {
     this.clearStall();
     if (code === -3) return;
     this.failed = true;
-    if (provisional) return;
-    this.clearRetry();
-    this.failures = Math.min(this.failures + 1, Number.MAX_SAFE_INTEGER);
+    if (!provisional) this.retry({ code: Number.isFinite(code) ? Math.max(-1000, Math.min(0, Math.trunc(code))) : 0 });
+  }
+  private retry(details: StartupDetails) {
+    this.failed = true;
+    this.failures = Math.min(this.failures + 1, this.thresholds.retryMs.length);
     this.attempt = Math.min(this.attempt + 1, Number.MAX_SAFE_INTEGER);
-    this.options.record('load-failed', { code: Number.isFinite(code) ? Math.max(-1000, Math.min(0, Math.trunc(code))) : 0, attempt: this.attempt });
+    this.options.record('load-failed', { ...details, attempt: this.attempt });
+    this.schedule(this.thresholds.retryMs[this.failures - 1]);
+  }
+  private schedule(delay: number) {
+    this.clearRetry();
     this.retryTimer = setTimeout(() => {
       this.retryTimer = undefined;
       if (!this.inactive()) this.reload();
-    }, this.thresholds.retryMs[Math.min(this.failures - 1, this.thresholds.retryMs.length - 1)]);
+    }, delay);
   }
   // A dead renderer sends no navigation or heartbeat, so nothing else reloads it.
   // Successful loads do not reset this backoff: a page that dies while loading
   // must not reload every 2 s.
   crashed() {
     if (this.inactive()) return;
-    this.clearRetry(); this.clearStall();
-    const now = performance.now();
-    this.crashes = now - this.lastCrash >= CRASH_STABLE_MS ? 1 : Math.min(this.crashes + 1, Number.MAX_SAFE_INTEGER);
-    this.lastCrash = now;
+    this.clearStall();
     this.attempt = Math.min(this.attempt + 1, Number.MAX_SAFE_INTEGER);
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = undefined;
-      if (!this.inactive()) this.reload();
-    }, this.thresholds.retryMs[Math.min(this.crashes - 1, this.thresholds.retryMs.length - 1)]);
+    this.schedule(this.crashBackoff.next());
   }
   close() { this.stopped = true; this.clearRetry(); this.clearStall(); }
   private inactive() { return this.stopped || this.options.closing(); }

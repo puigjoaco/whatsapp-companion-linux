@@ -195,10 +195,90 @@ test('a crashed remote renderer reloads WhatsApp by itself while hidden, but not
     expect(mocks.records).toContainEqual({ event: 'load-retry', details: { attempt: 1 } });
     const message = async () => (await mocks.handlers.get('companion:status')!({ sender: mocks.views[0].webContents, senderFrame: mocks.views[0].webContents.mainFrame })).message;
     expect(await message()).toBe('WhatsApp stopped responding. Reconnecting…');
-    connectorReady(); expect(await message()).toBe('Ready');
+    connectorReady(); shellHeartbeat(); expect(await message()).toBe('Ready');
     contents.emit('render-process-gone', {}, { reason: 'crashed' });
     mocks.app.emit('before-quit', { preventDefault() {} });
     vi.advanceTimersByTime(120_000); expect(load).toHaveBeenCalledOnce();
+  } finally { vi.useRealTimers(); }
+});
+test('an HTTP error answer from WhatsApp is retried while hidden and its notice clears once WhatsApp loads', async () => {
+  const contents = mocks.views[1].webContents, win = mocks.windows[0], load = vi.spyOn(contents, 'loadURL').mockResolvedValue(undefined);
+  const answer = (status: number) => { contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false }); contents.emit('did-navigate', {}, contents.url, status); contents.emit('dom-ready'); contents.emit('did-finish-load'); };
+  const message = async () => (await localStatus()).message;
+  vi.useFakeTimers();
+  try {
+    win.hide(); answer(503);
+    expect(mocks.records).toContainEqual({ event: 'load-failed', details: { status: 503, attempt: 1 } });
+    expect(await message()).toContain('WhatsApp could not load');
+    vi.advanceTimersByTime(1999); expect(load).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1); expect(load).toHaveBeenCalledOnce();
+    answer(200); shellHeartbeat('unknown'); expect(await message()).toContain('WhatsApp could not load');
+    shellHeartbeat('login'); expect(await message()).toBe('Ready');
+    vi.advanceTimersByTime(120_000); expect(load).toHaveBeenCalledOnce(); expect(win.isVisible()).toBe(false);
+  } finally { vi.useRealTimers(); }
+});
+test('a splash that stalls while hidden reloads WhatsApp without showing the window', () => {
+  const contents = mocks.views[1].webContents, win = mocks.windows[0];
+  vi.useFakeTimers();
+  try {
+    win.hide(); win.show.mockClear();
+    const heartbeat = { ...bootSession(), phase: 'splash', progress: 0, visible: false, online: true };
+    for (let elapsed = 0; elapsed < 60_000; elapsed += 2000) { mocks.ipc.emit('companion:boot-heartbeat', bootEvent(), heartbeat); vi.advanceTimersByTime(2000); }
+    expect(contents.reload).not.toHaveBeenCalled();
+    mocks.ipc.emit('companion:boot-heartbeat', bootEvent(), heartbeat);
+    expect(contents.reload).toHaveBeenCalledOnce(); expect(win.show).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+test('crashed controls reload by themselves with backoff, but not after shutdown starts', () => {
+  const contents = mocks.views[0].webContents;
+  vi.useFakeTimers();
+  try {
+    contents.emit('render-process-gone', {}, { reason: 'crashed' });
+    expect(mocks.records).toContainEqual({ event: 'controls-gone', details: {} });
+    vi.advanceTimersByTime(1999); expect(contents.reload).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1); expect(contents.reload).toHaveBeenCalledOnce();
+    contents.emit('render-process-gone', {}, { reason: 'crashed' });
+    vi.advanceTimersByTime(4999); expect(contents.reload).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(1); expect(contents.reload).toHaveBeenCalledTimes(2);
+    contents.emit('render-process-gone', {}, { reason: 'crashed' });
+    mocks.app.emit('before-quit', { preventDefault() {} });
+    vi.advanceTimersByTime(120_000); expect(contents.reload).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
+test.each([[true, null, 1], [false, null, 0], [true, 'settings', 0]] as const)('after an automatic controls reload the keyboard returns to WhatsApp (typing there: %s, panel: %s)', (typing, panel, times) => {
+  const contents = mocks.views[0].webContents, remote = mocks.views[1].webContents;
+  vi.useFakeTimers();
+  try {
+    vi.spyOn(remote, 'isFocused').mockReturnValue(typing);
+    contents.emit('render-process-gone', {}, { reason: 'crashed' }); vi.advanceTimersByTime(2000);
+    if (panel) mocks.ipc.emit('companion:event', bootEvent(), { type: 'navigate', panel });
+    const focus = vi.spyOn(remote, 'focus');
+    contents.emit('did-finish-load'); expect(focus).toHaveBeenCalledTimes(times);
+    contents.emit('did-finish-load'); expect(focus).toHaveBeenCalledTimes(times);
+  } finally { vi.useRealTimers(); }
+});
+test('a controls reload that crashes does not later take the keyboard from another application', () => {
+  const contents = mocks.views[0].webContents, remote = mocks.views[1].webContents, win = mocks.windows[0];
+  vi.useFakeTimers();
+  try {
+    vi.spyOn(remote, 'isFocused').mockReturnValueOnce(true).mockReturnValue(false);
+    contents.emit('render-process-gone', {}, { reason: 'oom' }); vi.advanceTimersByTime(2000);
+    contents.emit('render-process-gone', {}, { reason: 'oom' }); // The reload dies too.
+    vi.spyOn(win, 'isFocused').mockReturnValue(false); // The user is in another application.
+    vi.advanceTimersByTime(5000); const focus = vi.spyOn(remote, 'focus');
+    contents.emit('did-finish-load'); expect(focus).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+test('reloading crashed controls by hand ends the automatic wait, and a panel opened meanwhile stays open', async () => {
+  const contents = mocks.views[0].webContents, navigated = () => contents.emit('did-start-navigation', {}, contents.url, false, true);
+  vi.useFakeTimers();
+  try {
+    contents.emit('render-process-gone', {}, { reason: 'crashed' });
+    mocks.ipc.emit('companion:event', bootEvent(), { type: 'navigate', panel: 'settings' });
+    vi.advanceTimersByTime(1000); navigated(); contents.emit('did-finish-load');
+    vi.advanceTimersByTime(120_000); expect(contents.reload).not.toHaveBeenCalled();
+    expect((await localStatus()).panel).toBe('settings');
+    navigated(); expect((await localStatus()).panel).toBeNull(); // A user reload of live controls still closes it.
   } finally { vi.useRealTimers(); }
 });
 test('main ignores aborted/subframe loads and shutdown cancels retry', () => {
@@ -939,13 +1019,13 @@ test('packaged app ignores fixture stall protocol and shortened thresholds', asy
     vi.advanceTimersByTime(1); expect(contents.stop).toHaveBeenCalledOnce();
   } finally { vi.useRealTimers(); }
 });
-test('hidden launch loads the remote, keeps watchdog gated, and relinking does not show the window', async () => {
+test('hidden launch loads the remote, and relinking neither reloads nor shows the window', async () => {
   await restart({ hidden: true }); const win = mocks.windows[0], contents = mocks.views[1].webContents;
   expect(win.show).not.toHaveBeenCalled(); expect(win.visible).toBe(false);
   connectorReady(); shellHeartbeat(); shellHeartbeat('login'); contents.emit('focus');
   expect(mocks.messageBox).not.toHaveBeenCalled(); expect(win.visible).toBe(false);
   expect(contents.reload).not.toHaveBeenCalled();
-  expect(mocks.records.filter(record => record.event === 'watchdog').every(record => record.details.decision === 'gated')).toBe(true);
+  expect(mocks.records.filter(record => record.event === 'watchdog').every(record => record.details.decision === 'observing')).toBe(true);
 });
 test('tray construction failure shows a hidden launch; X quits and notification prompt omits tray detail', async () => {
   await restart({ hidden: true, noTray: true });

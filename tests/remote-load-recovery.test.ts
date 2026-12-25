@@ -127,6 +127,20 @@ test.each([-10_000, 2, 1.5, NaN])('failure code %s is bounded and integral in di
   const details = options.record.mock.calls[0][1];
   expect(Number.isInteger(details.code)).toBe(true); expect(details.code).toBeGreaterThanOrEqual(-1000); expect(details.code).toBeLessThanOrEqual(0);
 });
+test('an HTTP error answer retries like a failed load although it reaches dom-ready; a good answer resets it', () => {
+  const { instance, options } = recovery();
+  for (const [index, [status, delay]] of ([[503, 2000], [429, 5000], [999, 15_000]] as const).entries()) {
+    instance.commit(status); instance.domReady();
+    expect(options.record).toHaveBeenLastCalledWith('load-failed', { status: Math.min(status, 599), attempt: index + 1 });
+    vi.advanceTimersByTime(delay - 1); expect(options.load).toHaveBeenCalledTimes(index);
+    vi.advanceTimersByTime(1); expect(options.load).toHaveBeenCalledTimes(index + 1);
+  }
+  instance.commit(200); instance.domReady(); vi.advanceTimersByTime(120_000); expect(options.load).toHaveBeenCalledTimes(3);
+  instance.navigate(true, false); instance.commit(500);
+  expect(options.record).toHaveBeenLastCalledWith('load-failed', { status: 500, attempt: 1 });
+  instance.close(); vi.advanceTimersByTime(120_000); expect(options.load).toHaveBeenCalledTimes(3);
+  instance.commit(503); vi.advanceTimersByTime(120_000); expect(options.load).toHaveBeenCalledTimes(3);
+});
 test('a crashed renderer reloads with backoff that loads do not reset, only a crash-free period', () => {
   const { instance, options } = recovery();
   instance.domReady();

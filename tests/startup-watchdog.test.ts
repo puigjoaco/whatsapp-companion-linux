@@ -1,10 +1,9 @@
 import { test, expect } from 'vitest';
-import { StartupWatchdog } from '../src/main/startup-watchdog';
+import { SHELL_STABLE_MS, StartupWatchdog } from '../src/main/startup-watchdog';
 const session = { nonce: '00000000-0000-4000-8000-000000000001', generation: 1 };
 const heartbeat = { ...session, phase: 'splash', progress: 1, visible: true, online: true };
-const gates = { visible: true, closing: false };
+const gates = { closing: false };
 const failed = { ...heartbeat, assetFailed: true, assetFailureKind: 'script', visible: false };
-const hidden = { ...gates, visible: false };
 function watchdog() { const instance = new StartupWatchdog(); instance.navigate(session); return instance; }
 function feed(instance: StartupWatchdog, until: number, value = heartbeat, from = 0, gate = gates) {
   let result;
@@ -30,17 +29,31 @@ test.each(['shell', 'login', 'blocked', 'unknown'] as const)('%s never reloads',
   expect(instance.reloads).toBe(0);
 });
 test.each([
-  [{ ...gates, visible: false }, heartbeat],
   [{ ...gates, closing: true }, heartbeat],
   [{ ...gates, busy: true }, heartbeat],
-  [gates, { ...heartbeat, visible: false }],
   [gates, { ...heartbeat, online: false }]
-])('visibility/online/closing/busy gates reset the observation grace period', (gate, value) => {
+])('online/closing/busy gates reset the observation grace period', (gate, value) => {
   const instance = watchdog(); feed(instance, 58_000);
   expect(instance.accept(value, 60_000, gate)?.decision).toBe('gated');
   feed(instance, 120_000, heartbeat, 62_000);
   expect(instance.reloads).toBe(0);
   expect(instance.accept(heartbeat, 122_000, gates)?.decision).toBe('reload');
+});
+test('a hidden page recovers from a stalled splash on the same terms as a visible one', () => {
+  const instance = watchdog(), unseen = { ...heartbeat, visible: false };
+  expect(feed(instance, 58_000, unseen)?.decision).toBe('waiting');
+  expect(instance.accept(unseen, 60_000, gates)?.decision).toBe('reload');
+});
+test.each([[SHELL_STABLE_MS, 'reload'], [SHELL_STABLE_MS - 1000, 'exhausted']] as const)('after both reloads, WhatsApp loaded for %s ms leaves a later hang with %s', (loaded, decision) => {
+  const instance = watchdog(), start = 200_000, outage = 2 * SHELL_STABLE_MS;
+  feed(instance, 60_000); instance.navigate({ ...session, generation: 2 }, 61_000);
+  feed(instance, 180_000, { ...heartbeat, generation: 2 }, 62_000); expect(instance.reloads).toBe(2);
+  instance.navigate({ ...session, generation: 3 }, 181_000);
+  feed(instance, start + loaded - 2000, { ...heartbeat, phase: 'shell', generation: 3 }, start);
+  // The page goes away here. A long outage after it is not time with WhatsApp loaded.
+  instance.navigate({ ...session, generation: 4 }, start + loaded);
+  const back = start + loaded + outage;
+  expect(feed(instance, back + 60_000, { ...heartbeat, generation: 4 }, back)?.decision).toBe(decision);
 });
 test('navigation nonce/generation validation is strict and reload budget/120s spacing survive navigation', () => {
   const instance = watchdog();
@@ -56,55 +69,53 @@ test('navigation nonce/generation validation is strict and reload budget/120s sp
   expect(feed(instance, 500_000, { ...heartbeat, generation: 3 }, 182_000)?.decision).toBe('exhausted');
   expect(instance.reloads).toBe(2);
 });
-test.each([
-  [hidden, failed], [gates, failed], [hidden, { ...failed, visible: true }]
-])('asset failure confirms for 5s while either window or page is hidden', (gate, value) => {
+test.each([failed, { ...failed, visible: true }])('asset failure confirms for 5s whether or not the page is hidden', value => {
   const instance = watchdog();
-  expect(feed(instance, 4000, value, 0, gate)?.decision).toBe('waiting');
-  expect(instance.accept(value, 4999, gate)?.decision).toBe('waiting');
-  expect(instance.accept(value, 5000, gate)?.decision).toBe('reload');
+  expect(feed(instance, 4000, value)?.decision).toBe('waiting');
+  expect(instance.accept(value, 4999, gates)?.decision).toBe('waiting');
+  expect(instance.accept(value, 5000, gates)?.decision).toBe('reload');
 });
 test('asset confirmation starts at failure, restarts on progress and heartbeat gaps, and resets on navigation', () => {
-  const instance = watchdog(); feed(instance, 20_000, { ...heartbeat, visible: false }, 0, hidden);
-  feed(instance, 24_000, failed, 22_000, hidden);
+  const instance = watchdog(); feed(instance, 20_000, { ...heartbeat, visible: false }, 0, gates);
+  feed(instance, 24_000, failed, 22_000, gates);
   const advanced = { ...failed, progress: 2 };
-  feed(instance, 30_000, advanced, 26_000, hidden);
+  feed(instance, 30_000, advanced, 26_000, gates);
   expect(instance.reloads).toBe(0);
-  expect(instance.accept(advanced, 38_000, hidden)?.decision).toBe('progress');
+  expect(instance.accept(advanced, 38_000, gates)?.decision).toBe('progress');
   instance.navigate({ ...session, generation: 2 });
   const current = { ...advanced, generation: 2 };
-  expect(feed(instance, 44_000, current, 40_000, hidden)?.decision).toBe('waiting');
-  expect(instance.accept(current, 45_000, hidden)?.decision).toBe('reload');
+  expect(feed(instance, 44_000, current, 40_000, gates)?.decision).toBe('waiting');
+  expect(instance.accept(current, 45_000, gates)?.decision).toBe('reload');
 });
 test.each([
-  [{ ...hidden, closing: true }, failed], [{ ...hidden, busy: true }, failed],
-  [hidden, { ...failed, online: false }]
+  [{ ...gates, closing: true }, failed], [{ ...gates, busy: true }, failed],
+  [gates, { ...failed, online: false }]
 ])('asset failure retains closing, busy and offline gates and confirms afresh when released', (gate, value) => {
-  const instance = watchdog(); feed(instance, 4000, failed, 0, hidden);
+  const instance = watchdog(); feed(instance, 4000, failed, 0, gates);
   expect(feed(instance, 60_000, value, 6000, gate)?.decision).toBe('gated');
-  expect(feed(instance, 66_000, failed, 62_000, hidden)?.decision).toBe('waiting');
-  expect(instance.accept(failed, 67_000, hidden)?.decision).toBe('reload');
+  expect(feed(instance, 66_000, failed, 62_000, gates)?.decision).toBe('waiting');
+  expect(instance.accept(failed, 67_000, gates)?.decision).toBe('reload');
 });
 test.each(['shell', 'login', 'blocked', 'unknown'] as const)('asset failure cannot recover phase %s', phase => {
-  const instance = watchdog(); feed(instance, 300_000, { ...failed, phase }, 0, hidden);
+  const instance = watchdog(); feed(instance, 300_000, { ...failed, phase }, 0, gates);
   expect(instance.reloads).toBe(0);
 });
 test('asset failure and ordinary recovery share launch budget and spacing', () => {
   const instance = watchdog();
-  expect(feed(instance, 6000, failed, 0, hidden)?.decision).toBe('reload');
+  expect(feed(instance, 6000, failed, 0, gates)?.decision).toBe('reload');
   instance.navigate({ ...session, generation: 2 });
   const current = { ...heartbeat, generation: 2 };
   expect(feed(instance, 124_000, current, 8000)?.decision).toBe('spacing');
-  expect(instance.accept({ ...current, ...failed, generation: 2 }, 126_000, hidden)?.decision).toBe('progress');
-  expect(feed(instance, 132_000, { ...failed, generation: 2 }, 128_000, hidden)?.decision).toBe('reload');
+  expect(instance.accept({ ...current, ...failed, generation: 2 }, 126_000, gates)?.decision).toBe('progress');
+  expect(feed(instance, 132_000, { ...failed, generation: 2 }, 128_000, gates)?.decision).toBe('reload');
   instance.navigate({ ...session, generation: 3 });
-  expect(feed(instance, 300_000, { ...failed, generation: 3 }, 134_000, hidden)?.decision).toBe('exhausted');
+  expect(feed(instance, 300_000, { ...failed, generation: 3 }, 134_000, gates)?.decision).toBe('exhausted');
   expect(instance.reloads).toBe(2);
 });
 test('subsequent asset-failure reloads respect 120s spacing', () => {
-  const instance = watchdog(); feed(instance, 6000, failed, 0, hidden);
+  const instance = watchdog(); feed(instance, 6000, failed, 0, gates);
   instance.navigate({ ...session, generation: 2 });
   const current = { ...failed, generation: 2 };
-  expect(feed(instance, 124_000, current, 8000, hidden)?.decision).toBe('spacing');
-  expect(instance.accept(current, 126_000, hidden)?.decision).toBe('reload');
+  expect(feed(instance, 124_000, current, 8000, gates)?.decision).toBe('spacing');
+  expect(instance.accept(current, 126_000, gates)?.decision).toBe('reload');
 });

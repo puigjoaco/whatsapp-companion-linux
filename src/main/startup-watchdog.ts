@@ -2,6 +2,8 @@ import { bootHeartbeatSchema, type BootObservation, type BootSession } from '../
 
 export const startupThresholds = { splashMs: 60_000, stalledMs: 30_000, assetFailureMs: 5000, spacingMs: 120_000, heartbeatGapMs: 6000 };
 export type StartupThresholds = typeof startupThresholds;
+// WhatsApp loaded for this long ends an incident: a later hang gets both reloads again.
+export const SHELL_STABLE_MS = 10 * 60_000;
 export type WatchdogDecision = 'observing' | 'gated' | 'unknown' | 'progress' | 'waiting' | 'spacing' | 'exhausted' | 'reload';
 export class StartupWatchdog {
   private session?: BootSession;
@@ -12,13 +14,18 @@ export class StartupWatchdog {
   private lastReload?: number;
   private assetFailureSince?: number;
   private assetProgress?: number | null;
+  private shellSince?: number;
   reloads = 0;
   constructor(private thresholds: StartupThresholds = startupThresholds) {}
-  navigate(session: BootSession) {
-    this.session = session; this.resetObservations();
+  navigate(session: BootSession, now = performance.now()) {
+    this.leaveShell(now); this.session = session; this.resetObservations();
+  }
+  private leaveShell(now: number) {
+    if (this.shellSince !== undefined && now - this.shellSince >= SHELL_STABLE_MS) this.reloads = 0;
+    this.shellSince = undefined;
   }
   resetObservations() { this.previous = undefined; this.splashSince = undefined; this.lastHeartbeat = undefined; this.assetFailureSince = undefined; this.assetProgress = undefined; }
-  accept(raw: unknown, now: number, gates: { visible: boolean; closing: boolean; busy?: boolean }): { observation: BootObservation; decision: WatchdogDecision } | undefined {
+  accept(raw: unknown, now: number, gates: { closing: boolean; busy?: boolean }): { observation: BootObservation; decision: WatchdogDecision } | undefined {
     const parsed = bootHeartbeatSchema.safeParse(raw);
     if (!parsed.success || !this.session || parsed.data.nonce !== this.session.nonce || parsed.data.generation !== this.session.generation) return;
     const { phase, progress, visible, online, structure, chatListReady, assetFailed, assetFailureKind } = parsed.data;
@@ -26,6 +33,7 @@ export class StartupWatchdog {
       ...(assetFailed !== undefined ? { assetFailed } : {}), ...(assetFailureKind ? { assetFailureKind } : {}) };
     if (this.lastHeartbeat !== undefined && now - this.lastHeartbeat > this.thresholds.heartbeatGapMs) this.resetObservations();
     this.lastHeartbeat = now;
+    if (phase === 'shell') this.shellSince ??= now; else this.leaveShell(now);
     if (phase === 'splash' && assetFailed && !gates.closing && !gates.busy && online) {
       const changed = this.assetFailureSince === undefined || this.assetProgress !== progress;
       if (changed) this.assetFailureSince = now;
@@ -38,7 +46,8 @@ export class StartupWatchdog {
       return { observation, decision };
     }
     this.assetFailureSince = undefined; this.assetProgress = undefined;
-    if (!gates.visible || gates.closing || gates.busy || !visible || !online) {
+    // Hidden is no gate: the remote page is not throttled there, and nobody is there to reload it.
+    if (gates.closing || gates.busy || !online) {
       this.splashSince = undefined; this.previous = undefined; this.changedAt = now;
       return { observation, decision: 'gated' };
     }

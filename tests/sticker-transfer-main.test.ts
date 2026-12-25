@@ -32,6 +32,7 @@ vi.mock('electron', async () => {
     session = permissions();
     send = vi.fn();
     loadURL = vi.fn(async (url: string) => { this.mainFrame.url = url; });
+    reload = vi.fn();
     getURL = () => this.mainFrame.url;
     isDestroyed = () => false;
     getZoomFactor = () => 1;

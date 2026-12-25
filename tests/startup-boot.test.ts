@@ -289,7 +289,7 @@ test('stationary outer indicator cannot trigger reload while known splash progre
   const started = Date.now(), observations: number[] = [];
   const detector = new BootDetector(document, observation => {
     observations.push(observation.progress!);
-    watchdog.accept({ ...session, ...observation }, Date.now() - started, { visible: true, closing: false });
+    watchdog.accept({ ...session, ...observation }, Date.now() - started, { closing: false });
   }, () => {});
   detector.start();
   try {
@@ -446,7 +446,7 @@ test.each([
   const watchdog = new StartupWatchdog(); watchdog.navigate(session);
   const started = Date.now(), activate = vi.fn();
   const detector = new BootDetector(document, observation => {
-    watchdog.accept({ ...session, ...observation }, Date.now() - started, { visible: true, closing: false });
+    watchdog.accept({ ...session, ...observation }, Date.now() - started, { closing: false });
   }, activate);
   detector.start();
   try {
@@ -529,7 +529,7 @@ test.each([
   for (let now = 0; now <= 200_000; now += 2000) {
     const observation = classifyBoot(document);
     expect(observation.phase).toBe('unknown');
-    watchdog.accept({ ...session, ...observation }, now, { visible: true, closing: false });
+    watchdog.accept({ ...session, ...observation }, now, { closing: false });
   }
   expect(watchdog.reloads).toBe(0);
 });
@@ -578,5 +578,5 @@ test.each([
   expect(observation).toMatchObject({ phase: 'shell', chatListReady });
   const session = { nonce: '00000000-0000-4000-8000-000000000001', generation: 1 };
   const watchdog = new StartupWatchdog(); watchdog.navigate(session);
-  expect(watchdog.accept({ ...session, ...observation }, 0, { visible: true, closing: false })?.observation.chatListReady).toBe(chatListReady);
+  expect(watchdog.accept({ ...session, ...observation }, 0, { closing: false })?.observation.chatListReady).toBe(chatListReady);
 });

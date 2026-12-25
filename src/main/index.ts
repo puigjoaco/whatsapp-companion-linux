@@ -44,7 +44,7 @@ import { createCompanionTray } from './tray';
 import { unreadCountFromTitle } from './tray-badge';
 import { StartupDiagnostics } from './startup-diagnostics';
 import { StartupWatchdog } from './startup-watchdog';
-import { RemoteLoadRecovery } from './remote-load-recovery';
+import { CrashBackoff, RemoteLoadRecovery } from './remote-load-recovery';
 import { bootSessionSchema } from '../shared/boot';
 import { safeRendererSend, requireRendererSend, positiveBounds, cleanupOnce, quitAfterFlush } from './lifecycle';
 
@@ -559,11 +559,22 @@ async function start() {
     if (!keyProvider || keyProvider === store.state.provider) stickerTags.configurationChanged();
     providerCheck.invalidate(keyProvider); assistant.reconfigure({ keyProvider });
   };
+  let controlsGone = false, returnKeyboard = false, controlsReloadTimer: ReturnType<typeof setTimeout> | undefined;
   controls.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
-    if (mainFrame && !inPlace) { statusPublisher.reset(); panel = null; panelChat = null; cancelSticker(); finishMakerInput(); clearStickerShield(true); layout(); assistant.activity(); }
+    if (!mainFrame || inPlace) return;
+    clearTimeout(controlsReloadTimer); statusPublisher.reset();
+    // The crash already closed the panel. One opened since then appears once the controls are back.
+    if (controlsGone) { controlsGone = false; return; }
+    panel = null; panelChat = null; cancelSticker(); finishMakerInput(); clearStickerShield(true); layout(); assistant.activity();
   });
   controls.webContents.on('did-start-loading', () => statusPublisher.reset());
-  controls.webContents.on('did-finish-load', () => { statusPublisher.reset(); publish(); });
+  controls.webContents.on('did-finish-load', () => {
+    statusPublisher.reset(); publish();
+    // Electron focuses a page while it reloads. Give the keyboard back to someone typing in WhatsApp,
+    // but only in the active window: focusing a page also activates its window.
+    if (returnKeyboard && panel === null && !closing && win.isFocused()) remote.webContents.focus();
+    returnKeyboard = false;
+  });
   controls.webContents.on('destroyed', () => statusPublisher.reset());
   const stickerInbox = new StickerInbox(store, () => {
     stickerTags.observe();
@@ -584,13 +595,12 @@ async function start() {
   const isRemote = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => trustedFrame(event, remote.webContents);
   ipcMain.on('companion:notification-click', event => { if (isRemote(event)) showWindow(); });
   ipcMain.handle('companion:boot-session', event => isRemote(event) ? bootSession : null);
-  const rendererGone = 'WhatsApp stopped responding. Reconnecting…';
+  const rendererGone = 'WhatsApp stopped responding. Reconnecting…', loadFailed = 'WhatsApp could not load. Check your connection and use Reload WhatsApp.';
   ipcMain.on('companion:connector-ready', (event, raw: unknown) => {
     if (!isRemote(event) || connectorReady) return;
     const parsed = bootSessionSchema.safeParse(raw);
     if (!parsed.success || parsed.data.nonce !== bootSession.nonce || parsed.data.generation !== bootSession.generation) return;
     connectorReady = true; maybeAskNotifications();
-    if (assistant.message === rendererGone) assistant.message = 'Ready';
     // The preload deliberately drops commands during deferral. Re-establish
     // chrome and the assistant's navigation barrier after activation, even if
     // did-finish-load and every snapshot retry already happened on the splash.
@@ -605,7 +615,7 @@ async function start() {
   });
   ipcMain.on('companion:boot-heartbeat', (event, raw: unknown) => {
     if (!isRemote(event) || win.isDestroyed()) return;
-    const result = startupWatchdog.accept(raw, performance.now(), { visible: win.isVisible() && !win.isMinimized(), closing,
+    const result = startupWatchdog.accept(raw, performance.now(), { closing,
       busy: permissionDialogsOpen > 0 || Boolean(assistant.pending) || Boolean(makerInputOwner) || Boolean(stickerTransfer.send && ['finding', 'preparing', 'sending'].includes(stickerTransfer.send.state)) });
     if (!result) return;
     const { observation, decision } = result;
@@ -625,6 +635,8 @@ async function start() {
     if (decision !== lastDecision) { lastDecision = decision; startupDiagnostics.record('watchdog', { decision, reloads: startupWatchdog.reloads }); }
     maybeAskNotifications();
     if (observation.phase === 'shell' && !shellChromeSynced) { shellChromeSynced = true; chromeSync.reset(); syncChrome(); }
+    // WhatsApp itself is on screen again, so an earlier crash or failed load is over.
+    if (observation.phase !== 'splash' && observation.phase !== 'unknown' && [rendererGone, loadFailed].includes(assistant.message)) { assistant.message = 'Ready'; publish(); }
     if (decision === 'reload') {
       startupDiagnostics.record('reload', { reloads: startupWatchdog.reloads, generation: bootSession.generation });
       cancelSticker(); finishMakerInput(); clearStickerShield(); assistant.suspend();
@@ -1012,8 +1024,19 @@ async function start() {
   });
   remote.webContents.on('did-start-loading', () => chromeSync.reset());
   remote.webContents.on('destroyed', () => { chromeSync.reset(); remoteLoadRecovery.close(); });
-  controls.webContents.on('render-process-gone', () => { panel = null; panelChat = null; cancelSticker(); finishMakerInput(); clearStickerShield(true); layout(); statusPublisher.reset(); });
-  remote.webContents.on('did-navigate', (_event, _url, httpResponseCode) => remoteLoadRecovery.commit(httpResponseCode));
+  const controlsCrashes = new CrashBackoff();
+  controls.webContents.on('render-process-gone', () => {
+    controlsGone = true; panel = null; panelChat = null; cancelSticker(); finishMakerInput(); clearStickerShield(true); layout(); statusPublisher.reset();
+    startupDiagnostics.record('controls-gone'); clearTimeout(controlsReloadTimer);
+    if (!closing) controlsReloadTimer = setTimeout(() => {
+      if (closing || controls.webContents.isDestroyed()) return;
+      returnKeyboard ||= remote.webContents.isFocused(); controls.webContents.reload();
+    }, controlsCrashes.next());
+  });
+  remote.webContents.on('did-navigate', (_event, _url, httpResponseCode) => {
+    remoteLoadRecovery.commit(httpResponseCode);
+    if (httpResponseCode >= 400 && !closing) { assistant.message = loadFailed; publish(); }
+  });
   remote.webContents.on('dom-ready', () => { remoteLoadRecovery.domReady(); startupDiagnostics.record('dom-ready'); });
   remote.webContents.on('preload-error', () => startupDiagnostics.record('preload-error'));
   remote.webContents.on('unresponsive', () => startupDiagnostics.record('unresponsive'));
@@ -1029,13 +1052,13 @@ async function start() {
   remote.webContents.on('did-fail-provisional-load', (_event, code, _description, _url, mainFrame) => remoteLoadRecovery.fail(code, mainFrame, true));
   remote.webContents.on('did-fail-load', (_event, code, _description, _url, mainFrame) => {
     remoteLoadRecovery.fail(code, mainFrame);
-    if (mainFrame && code !== -3 && !closing) { assistant.message = 'WhatsApp could not load. Check your connection and use Reload WhatsApp.'; publish(); }
+    if (mainFrame && code !== -3 && !closing) { assistant.message = loadFailed; publish(); }
   });
   const stopRuntime = cleanupOnce([
     () => remoteLoadRecovery.close(),
     () => conversations.close(), () => cancelSticker(), () => stopMakerInput(), () => assistant.cancel(true),
     () => clearStickerShield(true), () => pickerDiagnostics.cancel(), () => stickerTransfer.cancel(), () => recordStickerSend(),
-    () => { clearTimeout(locateRequest?.timer); clearTimeout(stickerSendTimer); clearTimeout(stickerReadinessTimer); clearTimeout(shieldCapTimer); clearTimeout(shieldRestoreTimer); },
+    () => { clearTimeout(controlsReloadTimer); clearTimeout(locateRequest?.timer); clearTimeout(stickerSendTimer); clearTimeout(stickerReadinessTimer); clearTimeout(shieldCapTimer); clearTimeout(shieldRestoreTimer); },
     () => stickerTags.close(), () => providerCheck.invalidate(), () => modelCatalog.invalidate('openai'), () => modelCatalog.invalidate('anthropic'), () => requestCounts.close()
   ], () => {});
   const beginClosing = () => {
@@ -1093,8 +1116,7 @@ async function start() {
     reportHidden();
     const visible = !win.isDestroyed() && win.isVisible() && !win.isMinimized();
     startupDiagnostics.record('visibility', { visible });
-    if (!visible) startupWatchdog.resetObservations();
-    else maybeAskNotifications();
+    if (visible) maybeAskNotifications();
     syncChrome();
   };
   win.on('show', recordVisibility); win.on('hide', recordVisibility); win.on('minimize', recordVisibility); win.on('restore', recordVisibility);
