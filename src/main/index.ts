@@ -232,7 +232,7 @@ async function start() {
   let agentConnected = false;
   // Armed automatic replies need the page to scroll to new messages. Like an action under way, they keep it drawing.
   const trayRest = new TrayRest(remote.webContents, () => acting() ||
-    Object.values(store.state.auto).some(rules => rules.enabled && !rules.paused));
+    Object.values(store.state.auto).some(rules => rules.enabled && !rules.paused), hiddenStart);
   remote.webContents.on('page-title-updated', (_event, title) => {
     if (!closing) tray?.setUnreadCount(unreadCountFromTitle(title));
   });
@@ -1069,7 +1069,7 @@ async function start() {
     remoteLoadRecovery.commit(httpResponseCode);
     if (httpResponseCode >= 400 && !closing) { assistant.message = loadFailed; publish(); }
   });
-  remote.webContents.on('dom-ready', () => { remoteLoadRecovery.domReady(); startupDiagnostics.record('dom-ready'); });
+  remote.webContents.on('dom-ready', () => { remoteLoadRecovery.domReady(); trayRest.loaded(); startupDiagnostics.record('dom-ready'); });
   remote.webContents.on('preload-error', () => startupDiagnostics.record('preload-error'));
   remote.webContents.on('unresponsive', () => startupDiagnostics.record('unresponsive'));
   remote.webContents.on('responsive', () => startupDiagnostics.record('responsive'));

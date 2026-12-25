@@ -497,6 +497,15 @@ test.each(['close', 'tray icon'] as const)('WhatsApp may stop drawing just befor
   // A hidden page's timers would slow down without this.
   expect(mocks.app.commandLine.appendSwitch).toHaveBeenCalledWith('disable-background-timer-throttling');
 });
+test('after a launch that starts hidden WhatsApp rests until the window is first shown', async () => {
+  const set = vi.spyOn(mocks.views[1].webContents.constructor.prototype as { setBackgroundThrottling(value: boolean): void }, 'setBackgroundThrottling');
+  await restart({ hidden: true }); await vi.waitFor(() => expect(mocks.views[1].webContents.loaded).toBe(true));
+  const contents = mocks.views[1].webContents, win = mocks.windows[0];
+  expect(win.visible).toBe(false); expect(set).not.toHaveBeenCalled();
+  win.show(); expect(set.mock.calls).toEqual([[false]]);
+  contents.emit('dom-ready'); expect(set.mock.calls).toEqual([[false], [false]]); // Another document while awake.
+  win.close(); contents.emit('dom-ready'); expect(set.mock.calls).toEqual([[false], [false], [true]]);
+});
 test('a window closed while minimized draws again once restored, even without a show event', () => {
   const contents = mocks.views[1].webContents, win = mocks.windows[0];
   win.minimized = true; win.emit('minimize'); win.close(); expect(contents.throttling).toBe(true);

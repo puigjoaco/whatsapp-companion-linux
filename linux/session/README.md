@@ -61,7 +61,7 @@ To opt in, create an empty file named `use-xwayland` inside `$XDG_CONFIG_HOME/Wh
 
 The launcher keeps Electron's default backend unless it sees both `WAYLAND_DISPLAY` and a local `DISPLAY` such as `:0`. When the control command starts Companion through systemd, these variables come from the systemd user manager's environment.
 
-A window that starts hidden and was never opened may still advance as slowly as one frame per second. Check the actual outgoing items before considering a job complete. Closing an editor does not confirm delivery.
+A window that starts hidden and was never opened advances at about one frame per second while a job is connected, so a click that waits for a stable element takes about two seconds. Check the actual outgoing items before considering a job complete. Closing an editor does not confirm delivery.
 
 ### Check an existing hidden session
 

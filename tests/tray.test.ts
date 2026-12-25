@@ -144,13 +144,26 @@ test('Plasma widget menu actions reach the app items after Plasma adds accelerat
 test('WhatsApp rests in the tray, draws for a connected agent or work under way, and agents change nothing elsewhere', async () => {
   const { TrayRest } = await import('../src/main/tray-rest');
   let busy = false;
-  const calls: boolean[] = [], rest = new TrayRest({ isDestroyed: () => false, setBackgroundThrottling: allowed => { calls.push(allowed); } }, () => busy);
+  const calls: boolean[] = [], rest = new TrayRest({ isDestroyed: () => false, setBackgroundThrottling: allowed => { calls.push(allowed); } }, () => busy, false);
   const expectCalls = (...added: boolean[]) => expect(calls.splice(0)).toEqual(added);
-  rest.agent(true); rest.agent(false); expectCalls(); // Shown, or started hidden.
+  rest.agent(true); rest.agent(false); expectCalls(); // Shown.
   rest.enter(); rest.enter(); expectCalls(true); // Repeating it would wake the page.
   rest.agent(true); rest.agent(true); rest.agent(false); expectCalls(false, true);
   rest.agent(true); busy = true; rest.agent(false); expectCalls(false); // The agent left its sticker send running.
   busy = false; rest.agent(true); rest.agent(false); expectCalls(true);
   rest.agent(true); rest.leave(); rest.agent(false); expectCalls(false);
   busy = true; rest.enter(); rest.agent(true); rest.agent(false); expectCalls();
+});
+
+test('after a launch that starts hidden, an agent wakes WhatsApp and showing the window does too', async () => {
+  const { TrayRest } = await import('../src/main/tray-rest');
+  const calls: boolean[] = [], start = () => new TrayRest({ isDestroyed: () => false, setBackgroundThrottling: allowed => { calls.push(allowed); } }, () => false, true);
+  const rest = start(); expect(calls).toEqual([]);
+  rest.agent(true); rest.agent(false); expect(calls.splice(0)).toEqual([false, true]);
+  rest.leave(); rest.agent(true); rest.agent(false); expect(calls.splice(0)).toEqual([false]);
+  start().leave(); expect(calls.splice(0)).toEqual([false]);
+  // cdp-start can start the app itself: the agent connects before there is a page to wake.
+  const early = start(); early.loaded(); expect(calls).toEqual([]);
+  early.agent(true); early.loaded(); early.loaded(); expect(calls.splice(0)).toEqual([false, false, false]);
+  early.agent(false); early.loaded(); expect(calls).toEqual([true]);
 });
