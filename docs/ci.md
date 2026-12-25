@@ -32,16 +32,16 @@ Both jobs use Node.js 22 with npm download caching. The full job also caches
 Electron and packaging downloads. Every job uses
 `${{ fromJSON(vars.CI_LIGHT_RUNS_ON || '"ubuntu-latest"') }}`. Leave the variable
 unset for now: Boat is not enabled for this repository. There are no matrix jobs
-or automatic release/publish jobs, to keep private-repository minutes lean.
+or automatic release/publish jobs, to keep runs short.
 
 The full job installs desktop libraries and a root-owned setuid `chrome-sandbox`,
 then runs Electron as the hosted runner's unprivileged user. Never disable the
 sandbox to make a fixture pass. Package and profile data are disposable;
 packaging never publishes a release.
 
-Require passing CI before merging. The current GitHub plan does not provide
-branch protection for this private repository, so the merge owner must verify
-checks rather than relying on a server-enforced gate. Keep PRs draft until
+Require passing CI before merging. This repository is public and has no branch
+protection configured, so the merge owner must verify checks rather than relying
+on a server-enforced gate. Keep PRs draft until
 stable, batch fixes before pushing, and complete review-fix-loop before
 committing or pushing. If CI is unavailable, run required full checks locally
 through `heavy`. Live account linking, key-store behavior and Windows/macOS
