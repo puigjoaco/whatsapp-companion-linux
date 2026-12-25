@@ -286,7 +286,8 @@ async function start() {
     if (closing || remote.webContents.isDestroyed() || controls.webContents.isDestroyed()) return;
     const bounds = shieldPanel ?? controls.getBounds(), zoom = remote.webContents.getZoomFactor();
     chromeSync.next({ type: 'chrome', panel, pending: pendingChrome, aiFeatures: store.state.global.aiFeatures,
-      panelBounds: panel ? { left: bounds.x / zoom, right: (bounds.x + bounds.width) / zoom } : null });
+      panelBounds: panel ? { left: bounds.x / zoom, right: (bounds.x + bounds.width) / zoom } : null,
+      windowVisible: !win.isDestroyed() && win.isVisible() && !win.isMinimized() });
   };
   let initialBoundsLogged = false;
   const layout = () => {
@@ -1094,6 +1095,7 @@ async function start() {
     startupDiagnostics.record('visibility', { visible });
     if (!visible) startupWatchdog.resetObservations();
     else maybeAskNotifications();
+    syncChrome();
   };
   win.on('show', recordVisibility); win.on('hide', recordVisibility); win.on('minimize', recordVisibility); win.on('restore', recordVisibility);
   if (process.platform === 'linux' && process.env.COMPANION_LAUNCHER_PID === String(process.ppid)

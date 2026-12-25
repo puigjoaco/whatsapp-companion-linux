@@ -305,6 +305,16 @@ test('real main wiring authenticates boot sender/frame/origin and changes nonce 
   contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
   expect(bootSession()).toMatchObject({ generation: 2 }); expect(bootSession().nonce).not.toBe(valid.nonce);
 });
+test('the remote page is told when the window is hidden, minimized or shown', () => {
+  const contents = mocks.views[1].webContents, win = mocks.windows[0];
+  const chrome = () => contents.send.mock.calls.filter(([, command]: any[]) => command?.type === 'chrome').at(-1)?.[1];
+  connectorReady();
+  expect(chrome()).toMatchObject({ windowVisible: true });
+  win.hide(); expect(chrome()).toMatchObject({ windowVisible: false });
+  win.show(); expect(chrome()).toMatchObject({ windowVisible: true });
+  win.minimized = true; win.emit('minimize'); expect(chrome()).toMatchObject({ windowVisible: false });
+  win.restore(); expect(chrome()).toMatchObject({ windowVisible: true });
+});
 test('remote stays unthrottled after shell readiness for hidden delivery', () => {
   const contents = mocks.views[1].webContents, heartbeat = { ...bootSession(), phase: 'splash', progress: null, visible: true, online: true };
   expect(contents.throttling).toBe(false);

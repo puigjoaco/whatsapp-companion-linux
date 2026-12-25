@@ -175,6 +175,7 @@ export class DomConnector {
   private button!: HTMLButtonElement;
   private observer?: MutationObserver;
   private timer?: ReturnType<typeof setInterval>;
+  private windowVisible = true;
   private stickerSources = new Map<string, string>();
   private failedSources = new Set<string>();
   private indexing = false;
@@ -341,11 +342,17 @@ export class DomConnector {
     this.doc.addEventListener('selectionchange', this.selectionChanged);
     this.observer = new MutationObserver(records => this.mutations(records));
     this.observer.observe(this.doc.body, { childList: true, subtree: true, characterData: true, attributes: true });
-    // Mutation/load events drive discovery. Poll only for changes without DOM
-    // records (visibility, layout, focus/readiness and native picker transitions).
-    this.timer = setInterval(() => { this.layoutDirty = true; this.refresh(); }, 1000);
+    this.poll();
     this.doc.addEventListener('load', this.imageLoaded, true);
     this.refresh();
+  }
+  // Mutation/load events drive discovery. Poll only for changes without DOM
+  // records (visibility, layout, focus/readiness and native picker transitions).
+  // The remote stays unthrottled in the tray, so the page cannot tell it is
+  // hidden; main says so, and nobody sees layout or focus there.
+  private poll() {
+    clearInterval(this.timer);
+    this.timer = this.windowVisible ? setInterval(() => { this.layoutDirty = true; this.refresh(); }, 1000) : undefined;
   }
   stop() {
     this.stopped = true; this.intakeController.abort();
@@ -464,7 +471,7 @@ export class DomConnector {
       // Input/fill can precede observer delivery and the next animation frame.
       // Dirty composer layout and its accessible trigger immediately.
       this.layoutDirty = true; this.updateTrigger(); this.scheduleRefresh();
-    }
+    } else if (!this.windowVisible) this.scheduleRefresh(); // Scrolling changes atBottom without DOM records.
     this.syncGhostScroll();
   };
   private resize = () => { this.layoutDirty = true; this.refresh(); };
@@ -814,7 +821,13 @@ export class DomConnector {
         if (!this.aiFeatures) { this.dispatch = undefined; this.clear(); this.hidePopup(); }
         this.layoutDirty = true; this.refresh(true);
       }
-      this.stickerPickerLayout?.update(command.panelBounds ?? null, command.panel === 'chat' ? 'right' : 'left'); return;
+      this.stickerPickerLayout?.update(command.panelBounds ?? null, command.panel === 'chat' ? 'right' : 'left');
+      if (this.windowVisible !== (command.windowVisible !== false)) {
+        this.windowVisible = command.windowVisible !== false;
+        if (!this.stopped) this.poll();
+        this.layoutDirty = true; this.refresh();
+      }
+      return;
     }
     if (command.type === 'clear') { this.dispatch = undefined; this.clear(); if (this.popupMode === 'notice') this.hidePopup(); return; }
     if (!this.aiFeatures && ['thinking', 'refining', 'suggestion', 'autoSend', 'notice'].includes(command.type)) return;

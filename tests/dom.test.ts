@@ -2217,6 +2217,49 @@ describe('connector work budgets', () => {
     } finally { connector.stop(); frames.mockRestore(); visibility.mockRestore(); focus.mockRestore(); }
   });
 
+  test('a hidden window pauses the layout poll; mutations still refresh and showing refreshes at once', async () => {
+    vi.useFakeTimers(); const editor = fixture();
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const events: RemoteEvent[] = [], connector = new DomConnector(document, event => events.push(event)); connector.start();
+    try {
+      await vi.advanceTimersByTimeAsync(600); editor.focus(); await vi.advanceTimersByTimeAsync(1000);
+      expect(events.filter(event => event.type === 'snapshot').at(-1)).toMatchObject({ snapshot: { focused: true } });
+      const read = vi.spyOn(connector, 'read'); focus.mockReturnValue(false);
+      connector.command({ type: 'chrome', panel: null, pending: false, aiFeatures: true, windowVisible: false });
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(events.filter(event => event.type === 'snapshot').at(-1)).toMatchObject({ snapshot: { focused: false } });
+      read.mockClear(); await vi.advanceTimersByTimeAsync(60_000); expect(read).not.toHaveBeenCalled();
+      document.querySelector('[data-id] span')!.textContent = 'Arrived while hidden';
+      await vi.advanceTimersByTimeAsync(200);
+      expect(read).toHaveBeenCalledExactlyOnceWith(false); expect(connector['messageContext'][0].text).toBe('Arrived while hidden');
+      connector.command({ type: 'chrome', panel: null, pending: false, aiFeatures: true, windowVisible: true });
+      expect(read).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1000); expect(read).toHaveBeenCalledTimes(3);
+      connector.stop(); const timers = vi.getTimerCount();
+      connector.command({ type: 'chrome', panel: null, pending: false, aiFeatures: true, windowVisible: false });
+      connector.command({ type: 'chrome', panel: null, pending: false, aiFeatures: true, windowVisible: true });
+      expect(vi.getTimerCount()).toBe(timers);
+    } finally { connector.stop(); focus.mockRestore(); }
+  });
+
+  test('a scroll while hidden refreshes atBottom without the layout poll', async () => {
+    vi.useFakeTimers(); fixture();
+    const bubble = document.querySelector<HTMLElement>('[data-id]')!;
+    bubble.getBoundingClientRect = () => ({ height: 20, width: 200, x: 0, y: 300, top: 300, bottom: 320, left: 0, right: 200, toJSON() {} });
+    const events: RemoteEvent[] = [], connector = new DomConnector(document, event => events.push(event)); connector.start();
+    const snapshots = () => events.filter(event => event.type === 'snapshot');
+    try {
+      connector.command({ type: 'chrome', panel: null, pending: false, aiFeatures: true, windowVisible: false });
+      await vi.advanceTimersByTimeAsync(600);
+      expect(snapshots().at(-1)).toMatchObject({ snapshot: { conversationOpen: true, atBottom: false } });
+      bubble.getBoundingClientRect = () => ({ height: 20, width: 200, x: 0, y: 80, top: 80, bottom: 100, left: 0, right: 200, toJSON() {} });
+      events.length = 0; await vi.advanceTimersByTimeAsync(5000); expect(snapshots()).toEqual([]);
+      document.querySelector('#main')!.dispatchEvent(new Event('scroll'));
+      await vi.advanceTimersByTimeAsync(200);
+      expect(snapshots().at(-1)).toMatchObject({ snapshot: { atBottom: true } });
+    } finally { connector.stop(); }
+  });
+
   test('hidden mutations replace a suspended visible frame with a timer turn', async () => {
     vi.useFakeTimers(); fixture();
     const frames = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(123);
