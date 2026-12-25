@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Store } from '../src/main/store';
-import { ANCHOR_FLUSH_MS, Conversations } from '../src/main/conversations';
-import { emptySnapshot, actionSchema, snapshotSchema, type Snapshot } from '../src/shared/model';
+import { ANCHOR_FLUSH_MS, Conversations, MAX_BARE_SCOPES } from '../src/main/conversations';
+import { emptySnapshot, actionSchema, defaultAuto, initialState, snapshotSchema, type Snapshot, type State } from '../src/shared/model';
 import { resolveSettings, setPreferences, resetPreferences } from '../src/core/settings';
 import { buildPrompt } from '../src/main/providers';
 import { Assistant } from '../src/main/assistant';
@@ -14,6 +15,11 @@ const registries: Conversations[] = [];
 afterEach(() => { registries.splice(0).forEach(registry => registry.close()); dirs.forEach(dir => rmSync(dir, { recursive: true, force: true })); dirs.length = 0; });
 const setup = () => { const dir = mkdtempSync(join(tmpdir(), 'companion-conversations-')); dirs.push(dir); const store = new Store(dir); const registry = new Conversations(store); registries.push(registry); return { dir, store, registry }; };
 const snapshot = (ids: string[], name = 'Same display name'): Snapshot => ({ ...emptySnapshot, kind: 'unknown', conversationOpen: true, ready: true, name, messages: ids.map(id => ({ id, text: 'PRIVATE MESSAGE CONTENT', outgoing: true })) });
+// Synthetic chats: scope n is recognized by message n.
+const scope = (n: number) => `local:00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const message = (n: number) => `CHAT${String(n).padStart(6, '0')}`;
+const fill = (state: State, from: number, to: number) => { for (let n = from; n < to; n++) state.conversations[scope(n)] = [createHash('sha256').update(message(n)).digest('hex')]; };
+const scopes = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => scope(from + i));
 test('recognition persists across restart and rename, without names or message content', () => {
   const { store, registry, dir } = setup();
   const id = registry.identify(snapshot(['OPAQUE111', 'OPAQUE222']))!;
@@ -59,8 +65,15 @@ test('only new anchors write to disk, anchors are bounded, and capacity does not
   for (let i = 0; i < 220; i++) { const next = `NEXT${String(i).padStart(6, '0')}`; expect(registry.identify(snapshot([previous, next]))).toBe(first); previous = next; }
   registry.flush();
   expect(store.state.conversations[first]).toHaveLength(200);
-  for (let i = 1; i < 2000; i++) store.state.conversations[`local:capacity-${i}`] = [];
-  expect(registry.identify(snapshot(['UNSEEN001']))).toBeNull();
+  // Chats without settings make room, so only saved settings can reach the limit.
+  fill(store.state, 1, 2000);
+  for (const id of Object.keys(store.state.conversations)) store.state.chats[id] = { tone: 'direct' };
+  expect(registry.identify(snapshot(['UNSEEN001']))).toBeNull(); expect(update).toHaveBeenCalledTimes(1);
+  expect(Object.keys(store.state.conversations)).toHaveLength(2000);
+  // Clearing one chat's settings frees its place.
+  delete store.state.chats[scope(1)];
+  expect(registry.identify(snapshot(['UNSEEN001']))).toMatch(/^local:/);
+  expect(Object.keys(store.state.conversations)).toHaveLength(2000); expect(store.state.conversations[scope(1)]).toBeUndefined();
   expect(registry.identify(snapshot([previous]))).toBe(first);
 });
 test('local identity scopes preferences/style, cannot be supplied by remote or authorize auto sending', () => {
@@ -115,4 +128,52 @@ test('failed observation saves retain anchors for retry without merging identiti
   expect(() => registry.flush()).toThrow('disk full');
   expect(registry.identify(snapshot(['SECOND001']))).toBe(first);
   update.mockRestore(); registry.flush(); expect(store.state.conversations[first]).toHaveLength(2);
+});
+
+test('thousands of chats without settings shrink in one save and never block a new chat', () => {
+  const { registry, store, dir } = setup();
+  store.update(state => { fill(state, 0, 3000); state.links.skipChats = [scope(0), scope(1500)]; });
+  const update = vi.spyOn(store, 'update'), id = registry.identify(snapshot(['UNSEEN001']));
+  expect(id).toMatch(/^local:/); expect(update).toHaveBeenCalledTimes(1);
+  const saved = new Store(dir).state;
+  expect(Object.keys(saved.conversations)).toEqual([scope(0), scope(1500), ...scopes(3001 - MAX_BARE_SCOPES, 3000), id]);
+  expect(saved.links.skipChats).toEqual([scope(0), scope(1500)]);
+  expect(registry.identify(snapshot([message(1500)]))).toBe(scope(1500));
+  // A forgotten chat had nothing saved; it is simply recognized as new.
+  expect(registry.identify(snapshot([message(1499)]))).toMatch(/^local:(?!00000000)/);
+});
+
+test('any saved reference keeps a scope, including fields added later', () => {
+  const state = initialState(), store = { state, update: (change: (state: State) => void) => change(state) } as unknown as Store;
+  fill(state, 0, 2 * MAX_BARE_SCOPES);
+  state.chats[scope(0)] = {}; state.auto[scope(2)] = defaultAuto; state.ledger[scope(3)] = []; state.links.skipChats = [scope(4)];
+  state.profiles[scope(1)] = { description: '', samples: 5, updatedAt: 1, source: 'edited' };
+  Object.assign(state, { later: { [scope(5)]: true, nested: [{ chat: scope(6) }] } });
+  const id = new Conversations(store).identify(snapshot(['UNSEEN001']));
+  expect(Object.keys(state.conversations)).toEqual([...scopes(0, 7), ...scopes(MAX_BARE_SCOPES + 1, 2 * MAX_BARE_SCOPES), id]);
+});
+
+test('the most recently used chats are kept, not the last created, and restarts remember the order', () => {
+  const { registry, store, dir } = setup();
+  store.update(state => fill(state, 0, MAX_BARE_SCOPES));
+  const update = vi.spyOn(store, 'update');
+  expect(registry.identify(snapshot([message(0)]))).toBe(scope(0)); expect(update).not.toHaveBeenCalled();
+  const id = registry.identify(snapshot(['UNSEEN001']))!;
+  const reopened = new Store(dir), next = new Conversations(reopened); registries.push(next);
+  expect(Object.keys(reopened.state.conversations)).toEqual([...scopes(2, MAX_BARE_SCOPES), scope(0), id]);
+  const newest = next.identify(snapshot(['UNSEEN002']));
+  expect(Object.keys(reopened.state.conversations)).toEqual([...scopes(3, MAX_BARE_SCOPES), scope(0), id, newest]);
+});
+
+test('chats with unsaved anchors are kept, batched saves also shrink, and a failed save forgets nothing', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'companion-conversations-')); dirs.push(dir);
+  let fail = false;
+  const store = new Store(dir, step => { if (fail && step === 'manifest:sync') throw new Error('disk full'); }), registry = new Conversations(store); registries.push(registry);
+  store.update(state => fill(state, 0, 1)); registry.identify(snapshot([message(0), 'UNSAVED001']));
+  store.update(state => fill(state, 1, 2 * MAX_BARE_SCOPES));
+  const before = Object.keys(store.state.conversations); fail = true;
+  expect(() => registry.identify(snapshot(['UNSEEN001']))).toThrow('disk full'); expect(() => registry.flush()).toThrow('disk full');
+  expect(Object.keys(store.state.conversations)).toEqual(before);
+  fail = false; registry.flush();
+  expect(Object.keys(store.state.conversations)).toHaveLength(MAX_BARE_SCOPES + 1); expect(store.state.conversations[scope(0)]).toHaveLength(2);
 });

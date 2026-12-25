@@ -20,7 +20,7 @@ Data normally lives in:
 | Windows | `%APPDATA%/WhatsApp Companion/` |
 | macOS | `~/Library/Application Support/WhatsApp Companion/` |
 
-- `companion.json` holds settings, aggregate style traits, hashed conversation anchors, sticker metadata and attempt budgets.
+- `companion.json` holds settings, aggregate style traits, hashed conversation anchors, sticker metadata and attempt budgets. Anchors are kept for chats that have something saved and for the 100 most recently used others.
 - `stickers/<sha256>.webp` holds the original sticker bytes.
 - `credentials.json` holds OS-encrypted keys and backend selection.
 - WhatsApp session data stays in `Partitions/whatsapp`.

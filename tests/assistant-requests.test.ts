@@ -748,8 +748,7 @@ test('reconfiguration during slow navigation defers refresh and rejects old-docu
 
 describe('document-scoped unidentified applications (B3)', () => {
   test.each(['accept', 'refine', 'translate'])('%s suppresses an unchanged unidentified draft and clears on navigation', async action => {
-    const { assistant, store, state, generator, commands, offer, fresh } = setup();
-    state.conversations = Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [`local:${i}`, ['saved-anchor']]));
+    const { assistant, store, generator, commands, offer, fresh } = setup();
     const unresolved = snap({ chatId: null, settingsId: null, name: 'Modern', draft: action === 'accept' ? '' : 'Original' });
     expect(new Conversations(store).identify(unresolved)).toBeNull();
     assistant.receive(unresolved);

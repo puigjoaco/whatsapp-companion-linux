@@ -294,8 +294,8 @@ If the app reports that it could not start, see [Recovery](data-and-privacy.md#r
 ## Limits
 
 - Only loaded text context and drafts are considered; see [what your AI provider receives](data-and-privacy.md#what-your-ai-provider-receives) for the exact limits.
-- The current WhatsApp Web layout uses opaque message IDs. Companion recognizes observed conversations locally so reply and style overrides work: the app matches conversations by overlap with up to 200 saved message-ID hashes per conversation (at most 2,000 conversations), never by names or message text.
-- Reply/style overrides survive renames and restarts when a known message is loaded. If history has no overlap (for example after clearing it or a long absence), a new local identity starts with global settings; existing private settings are not guessed or merged. Conflicting local identities use global settings. Conflicting peer IDs disable assistance.
+- The current WhatsApp Web layout uses opaque message IDs. Companion recognizes observed conversations locally so reply and style overrides work: the app matches conversations by overlap with up to 200 saved message-ID hashes per conversation (at most 2,000 conversations; those with nothing saved only while among the 100 most recently used), never by names or message text.
+- Reply/style overrides survive renames and restarts when a known message is loaded. If history has no overlap (for example after clearing it or a long absence), a new local identity starts with global settings; existing private settings are not guessed or merged. Conflicting saved identities use global settings. Conflicting peer IDs disable assistance.
 - Automatic sending requires a real WhatsApp peer ID and remains unavailable on the current opaque-ID layout.
 - Actual input methods (IMEs) and broader layouts/languages still need live validation.
 - WhatsApp changes may require selector updates.
