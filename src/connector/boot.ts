@@ -8,7 +8,11 @@ const blocked = '[data-testid="alert-phone"], [data-testid="alert-computer"], [d
 function present(doc: Document, selector: string, root: ParentNode = doc) {
   const view = doc.defaultView;
   if (!view) return null;
-  for (const element of root.querySelectorAll<HTMLElement>(selector)) {
+  // Most markers are absent, and Chromium looks for one selector at a time
+  // several times faster than for a list. Same matches, same order.
+  const found = selector.split(', ').filter(part => root.querySelector(part)).join(', ');
+  if (!found) return null;
+  for (const element of root.querySelectorAll<HTMLElement>(found)) {
     let ancestor: HTMLElement | null = element;
     for (let depth = 0; ancestor && depth < 32; depth++, ancestor = ancestor.parentElement) {
       const style = view.getComputedStyle(ancestor);
@@ -61,6 +65,7 @@ export function classifyBoot(doc: Document, includeStructure = true, includeUnkn
 
 export const BOOT_MAX_DEFERRAL_MS = 20_000;
 export const BOOT_UNKNOWN_GRACE_MS = 5000;
+const BOOT_REPEAT_MS = 20_000;
 
 // Give an early, unrecognized document time to render its startup markers.
 // A hard deadline keeps changed WhatsApp markup from disabling features.
@@ -71,6 +76,8 @@ export class BootDetector {
   private startedAt = 0;
   private completeObserved = false;
   private structureSent = false;
+  private lastSent = '';
+  private lastSentAt = 0;
   private assetFailureKind?: BootAssetKind;
   private assetsSettled = false;
   private assetError = (event: Event) => {
@@ -90,6 +97,7 @@ export class BootDetector {
     this.doc.defaultView?.addEventListener('error', this.assetError, true);
     this.startedAt = performance.now();
     this.completeObserved = false;
+    this.lastSent = '';
     this.timer = setInterval(() => this.tick(), this.intervalMs);
     if (!this.activated) this.deadline = setTimeout(() => this.tick(true), BOOT_MAX_DEFERRAL_MS);
     this.tick();
@@ -109,6 +117,11 @@ export class BootDetector {
       clearTimeout(this.deadline); this.deadline = undefined;
       this.activate(expired ? 'timeout' : 'phase');
     }
+    // Main times a splash by its heartbeats. Once WhatsApp is recognized it only
+    // needs changes; a rare repeat corrects whatever main may have lost.
+    const state = JSON.stringify(observation), now = performance.now();
+    if (recognized && state === this.lastSent && now - this.lastSentAt < BOOT_REPEAT_MS) return;
+    this.lastSent = state; this.lastSentAt = now;
     this.heartbeat(observation);
   }
   stop() {

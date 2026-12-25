@@ -771,7 +771,8 @@ test.each(['refinement', 'automatic suggestion', 'continuation'] as const)('%s s
       expect(connector['ghost'].querySelector('.dots')).not.toBeNull();
       expect(connector['popup'].hidden).toBe(true);
     }
-    expect(events.filter(event => event.channel === 'companion:boot-heartbeat').length).toBeGreaterThanOrEqual(heartbeats + 4);
+    // The first step repeats the current state, so only the other three send one.
+    expect(events.filter(event => event.channel === 'companion:boot-heartbeat').length).toBeGreaterThanOrEqual(heartbeats + 3);
     expect(events.filter(event => event.channel === 'companion:connector-ready')).toHaveLength(1);
     expect(commands.filter(command => command.type === 'snapshot')).toHaveLength(snapshots);
     expect(contents.reload).not.toHaveBeenCalled();

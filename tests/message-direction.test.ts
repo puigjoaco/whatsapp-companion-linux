@@ -263,6 +263,24 @@ test.each([1, 17, 42, 101, 2026, 65535])('cached and fresh snapshots agree throu
   } finally { observer.disconnect(); }
 });
 
+test.each([3, 29, 640, 8191])('reported directions match a full pass, reading older bubbles only while a run continues (seed=%s)', seed => {
+  const main = pane(); let state = seed;
+  const random = (limit: number) => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return Math.floor(state / 4294967296 * limit); };
+  const rows = Array.from({ length: 70 }, (_, index) => {
+    // Bubble 40 is the first one reported. Its direction comes from the tail of 37 through two bubbles without any.
+    const run = index > 36 && index < 43;
+    if (!run && !random(9)) document.querySelector('section')!.insertAdjacentHTML('beforeend', '<div data-testid="date-divider">Today</div>');
+    const tail = index === 37 || (!run && !random(4)) ? `<span data-icon="tail-${random(2) ? 'in' : 'out'}"></span>` : '';
+    return bubble(`${tail}<span data-testid="msg-text">${index}</span>`, run ? 350 : [60, 350, 350, 350, 640][random(5)]);
+  });
+  let preceding: { node: HTMLElement; direction: boolean | null } | undefined;
+  const expected = rows.map(node => { const direction = messageDirection(node) ?? fallbackDirection(node, main, preceding); preceding = { node, direction }; return direction; }).slice(-30);
+  const older = rows.slice(0, 37).map(node => vi.spyOn(node, 'querySelectorAll'));
+  const connector = new DomConnector(document, () => {});
+  expect(connector.read().messages.map(message => message.outgoing)).toEqual(expected); expect(expected[0]).not.toBeNull();
+  expect(older.every(query => query.mock.calls.every(([selector]) => selector === '[data-testid="author"]'))).toBe(true);
+});
+
 test('fallback geometry is shared within one read and refreshed for the next authorization read', () => {
   const main = pane();
   const rows = Array.from({ length: 10 }, (_, index) => bubble(`<span data-testid="msg-text">${index}</span>`, 60, 100));

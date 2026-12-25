@@ -427,6 +427,40 @@ test('progress-only splash activates at the 20s deadline even between heartbeat 
   } finally { detector.stop(); }
   expect(vi.getTimerCount()).toBe(0);
 });
+test('a settled shell sends changes within one tick and repeats itself rarely; splash and unknown keep every beat', () => {
+  vi.useFakeTimers(); document.body.innerHTML = '<div id="pane-side"></div>';
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true), visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const heartbeat = vi.fn(), detector = new BootDetector(document, heartbeat, () => {});
+  const after = (ms: number) => { heartbeat.mockClear(); vi.advanceTimersByTime(ms); return heartbeat.mock.calls.map(([observation]) => observation); };
+  detector.start();
+  try {
+    expect(heartbeat).toHaveBeenCalledTimes(1);
+    expect(after(18_000)).toEqual([]);
+    expect(after(2000)).toEqual([expect.objectContaining({ phase: 'shell', chatListReady: true })]);
+    document.querySelector('#pane-side')!.setAttribute('aria-busy', 'true'); expect(after(2000)).toEqual([expect.objectContaining({ phase: 'shell', chatListReady: false })]);
+    online.mockReturnValue(false); expect(after(4000)).toEqual([expect.objectContaining({ online: false })]);
+    visible.mockReturnValue('hidden'); expect(after(4000)).toEqual([expect.objectContaining({ visible: false })]);
+    document.body.innerHTML = '<div data-testid="qrcode"></div>'; expect(after(4000)).toEqual([expect.objectContaining({ phase: 'login' })]);
+    document.body.innerHTML = '<div data-testid="account-banned"></div>'; expect(after(4000)).toEqual([expect.objectContaining({ phase: 'blocked' })]);
+    for (const [html, phase] of [['<div id="initial_startup"></div>', 'splash'], ['', 'unknown']]) {
+      document.body.innerHTML = html; expect(after(10_000).map(observation => observation.phase)).toEqual(Array(5).fill(phase));
+    }
+    detector.stop(); heartbeat.mockClear(); detector.start(); expect(heartbeat).toHaveBeenCalledTimes(1);
+  } finally { detector.stop(); }
+});
+test('a page that falls back to the splash after minutes in the shell is still recovered on time', () => {
+  vi.useFakeTimers(); document.body.innerHTML = '<div id="pane-side"></div>';
+  const session = { nonce: '00000000-0000-4000-8000-000000000001', generation: 1 }, watchdog = new StartupWatchdog(), started = Date.now();
+  watchdog.navigate(session);
+  const detector = new BootDetector(document, observation => { watchdog.accept({ ...session, ...observation }, Date.now() - started, { closing: false }); }, () => {});
+  detector.start();
+  try {
+    vi.advanceTimersByTime(5 * 60_000);
+    document.body.innerHTML = '<div id="initial_startup"></div>';
+    vi.advanceTimersByTime(60_000); expect(watchdog.reloads).toBe(0);
+    vi.advanceTimersByTime(2000); expect(watchdog.reloads).toBe(1);
+  } finally { detector.stop(); }
+});
 test('stopping during splash cancels deferred activation and heartbeats', () => {
   vi.useFakeTimers(); document.body.innerHTML = '<div id="initial_startup"></div>';
   const activate = vi.fn(), heartbeat = vi.fn(), detector = new BootDetector(document, heartbeat, activate);

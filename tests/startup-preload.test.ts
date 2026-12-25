@@ -115,11 +115,11 @@ test('an unload the page or main cancels keeps the connector and heartbeats; the
   const heartbeats = () => mocks.send.mock.calls.filter(([channel]) => channel === 'companion:boot-heartbeat').length;
   window.dispatchEvent(new Event('beforeunload'));
   expect(mocks.stop).not.toHaveBeenCalled();
-  const before = heartbeats(); vi.advanceTimersByTime(4000); expect(heartbeats()).toBe(before + 2);
+  const before = heartbeats(); vi.advanceTimersByTime(20_000); expect(heartbeats()).toBe(before + 1);
   command({}, { type: 'clear' }); expect(mocks.command).toHaveBeenCalledOnce();
   window.dispatchEvent(new Event('pagehide'));
   expect(mocks.stop).toHaveBeenCalledOnce();
-  vi.advanceTimersByTime(4000); expect(heartbeats()).toBe(before + 2);
+  vi.advanceTimersByTime(20_000); expect(heartbeats()).toBe(before + 1);
   command({}, { type: 'clear' }); expect(mocks.command).toHaveBeenCalledOnce();
 });
 test.each(['shell', 'login', 'blocked', 'unknown', 'splash'])('%s activation announces command readiness independently of shell detection', async phase => {

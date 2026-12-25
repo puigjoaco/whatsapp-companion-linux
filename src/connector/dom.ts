@@ -128,7 +128,11 @@ type MessageContent = Omit<Message, 'id' | 'outgoing' | 'directionFallback'>;
 type CachedMessage = { id: string; signature: string; version: number; connected: boolean; content: MessageContent; placeholderCandidate: boolean; message?: Message };
 const stickerSelector = 'img[data-testid*="sticker"], [data-testid*="sticker"] img, img[alt*="sticker" i], img[alt*="pegatina" i], img[alt*="figurinha" i]';
 const sourceCacheLimit = 1000;
-const relevantUI = `#main, #pane-side, [data-navbar-item], [data-testid="expressions-panel"], ${accountWarningSelector}, ${loginSelector}, ${stickerSelector}`;
+const accountUI = `${accountWarningSelector}, ${loginSelector}`;
+const controlUI = `[data-navbar-item], [data-testid="expressions-panel"], ${accountUI}, ${stickerSelector}`;
+const relevantUI = `#main, #pane-side, ${controlUI}`;
+// Inside the chat list only the open chat's row matters besides those.
+const relevantRowUI = `[aria-selected="true"], ${controlUI}`;
 const svgNS = 'http://www.w3.org/2000/svg';
 const refinements: Record<string, string> = {
   Shorter: 'Make the draft shorter.', Longer: 'Make the draft longer.', Warmer: 'Make the draft warmer.', Funnier: 'Make the draft funnier.',
@@ -186,6 +190,7 @@ export class DomConnector {
   private refreshFrame?: number;
   private refreshTimeout?: ReturnType<typeof setTimeout>;
   private settleTimer?: ReturnType<typeof setTimeout>;
+  private lateTimer?: ReturnType<typeof setTimeout>;
   private messageCache = new WeakMap<HTMLElement, CachedMessage>();
   private messageVersions = new WeakMap<HTMLElement, number>();
   private messageContext: Message[] = [];
@@ -231,9 +236,15 @@ export class DomConnector {
     const directions = new Map<HTMLElement, boolean | null>();
     const explicitDirections = new Map<HTMLElement, boolean | null>();
     const directionGeometry = new Map<Element, DOMRect>();
-    nodes.forEach((node, index) => {
-      const explicit = messageDirection(node); explicitDirections.set(node, explicit);
-      const previous = nodes[index - 1];
+    // Only the last 30 bubbles are reported. An older one matters just while
+    // they can inherit its direction, so stop at the first that states its own.
+    let first = nodes.length;
+    while (first > 0 && (first > nodes.length - 30 || explicitDirections.get(nodes[first]) === null)) {
+      first--; explicitDirections.set(nodes[first], messageDirection(nodes[first]));
+    }
+    nodes.slice(first).forEach((node, index, run) => {
+      const explicit = explicitDirections.get(node) ?? null;
+      const previous = run[index - 1];
       // External direction evidence is never cached: wrapper classes/IDs,
       // sibling tails/labels/author headers, preceding rows and pane geometry
       // are read again, including when an unchanged bubble is a placeholder.
@@ -358,7 +369,7 @@ export class DomConnector {
     this.stopped = true; this.intakeController.abort();
     if (this.refreshFrame !== undefined) this.doc.defaultView?.cancelAnimationFrame(this.refreshFrame);
     this.refreshFrame = undefined; clearTimeout(this.settleTimer); this.settleTimer = undefined;
-    clearTimeout(this.refreshTimeout); this.refreshTimeout = undefined;
+    clearTimeout(this.refreshTimeout); this.refreshTimeout = undefined; clearTimeout(this.lateTimer);
     this.doc.removeEventListener('load', this.imageLoaded, true);
     this.stickerPickerLayout?.stop();
     this.recorderLayout?.stop();
@@ -380,11 +391,11 @@ export class DomConnector {
     return Boolean(element?.closest('#companion-overlay, #companion-navigation, #companion-chat-settings'));
   }
   private mutations(records: MutationRecord[], schedule = true) {
-    let relevant = false, traversed = 0, processed = 0;
+    let relevant = false, structure = false, gate = false, traversed = 0, processed = 0;
     const limit = 512;
     const overflow = () => {
       // Reset rather than leave recycled/detached messages cached incorrectly.
-      this.messageCache = new WeakMap(); this.layoutDirty = true; this.stickersDirty = true; relevant = true;
+      this.messageCache = new WeakMap(); this.layoutDirty = structure = true; this.stickersDirty = true; relevant = true;
     };
     for (const record of records) {
       if (++processed > 200) { overflow(); break; }
@@ -403,8 +414,14 @@ export class DomConnector {
       if (!element) continue;
       // Filter before walking descendants. Companion-owned/irrelevant mutations
       // must never trigger subtree invalidation.
-      if (element !== this.doc.body && !element.closest(relevantUI) && !element.querySelector(relevantUI) &&
-          !changed.some(node => node instanceof Element && (node.matches(relevantUI) || node.querySelector(relevantUI)))) continue;
+      const touches = (selector: string) => Boolean(element.closest(selector) || element.querySelector(selector) ||
+        changed.some(node => node instanceof Element && (node.matches(selector) || node.querySelector(selector))));
+      if (element !== this.doc.body && !touches(relevantUI)) continue;
+      // Previews, times, unread counts and "typing…" in the other chats' rows
+      // change all day and feed neither the snapshot nor the layout. A visible
+      // window still reads on them: its scrolling has no refresh of its own.
+      if (!this.windowVisible && record.attributeName !== 'aria-selected' && element.parentElement?.closest('#pane-side') && !touches(relevantRowUI)) continue;
+      gate ||= record.attributeName === 'aria-selected' || touches('#main footer');
       if (record.type === 'childList') {
         for (const node of changed) {
           if (!(node instanceof Element)) continue;
@@ -432,7 +449,11 @@ export class DomConnector {
         this.messageVersions.set(node, (this.messageVersions.get(node) ?? 0) + 1);
       }
       if (traversed > limit) break;
-      if (structural || /^(?:class|style|hidden|contenteditable|aria-.+|data-.+)$/.test(attribute)) this.layoutDirty = true;
+      // Text alone in a bubble, the chat header or the open chat's row moves no
+      // control and raises no account notice: reading the chat is enough.
+      const text = structural && changed.every(node => node.nodeType === 3) &&
+        (bubble || element.closest('#main header, #pane-side')) && !element.closest(accountUI);
+      if (!text && (structural || /^(?:class|style|hidden|contenteditable|aria-.+|data-.+)$/.test(attribute))) this.layoutDirty = structure = true;
       if ((structural || ['src', 'srcset', 'alt', 'data-testid'].includes(attribute)) &&
           ((element.matches(stickerSelector) || element.closest('[data-testid*="sticker"], [data-testid="expressions-panel"]')) ||
           changed.some(node => node instanceof Element && (node.matches(stickerSelector) || node.querySelector(stickerSelector))))) this.stickersDirty = true;
@@ -440,29 +461,26 @@ export class DomConnector {
     // Records only dirty caches/layout. Visible work is invalidated by keys in
     // refresh(), after read() resolves retained placeholders and conversation
     // semantics. Raw chrome mutations need not change the suggestion context.
-    if (relevant && schedule) this.scheduleRefresh();
+    if (relevant && schedule) this.scheduleRefresh(gate);
+    // A hidden window has no poll and a hidden page no scroll events. Look once
+    // more, when WhatsApp has scrolled to a new message or unfolded a notice.
+    if (structure) {
+      clearTimeout(this.lateTimer); this.lateTimer = setTimeout(() => { if (!this.windowVisible) this.refresh(true, true); }, 1000);
+    }
   }
   private imageLoaded = (event: Event) => {
     if (event.target instanceof HTMLImageElement && event.target.matches(stickerSelector)) {
       this.stickersDirty = true; this.scheduleRefresh();
     }
   };
-  private scheduleRefresh() {
-    if (this.stopped || !this.host?.isConnected) return;
-    if (this.doc.hidden) {
-      // Chromium suspends frames in minimized windows. Batch hidden mutations
-      // in a timer turn, including when an earlier visible frame is pending.
-      if (this.refreshFrame !== undefined) {
-        this.doc.defaultView?.cancelAnimationFrame(this.refreshFrame);
-        this.refreshFrame = undefined;
-        clearTimeout(this.refreshTimeout); this.refreshTimeout = undefined;
-      }
-      if (this.refreshTimeout === undefined) this.refreshTimeout = setTimeout(() => this.refresh(), 0);
-    } else if (this.refreshTimeout === undefined) {
-      // A visible document can also miss a frame; never wait on rAF alone.
-      this.refreshTimeout = setTimeout(() => this.refresh(), 100);
-      this.refreshFrame = this.doc.defaultView?.requestAnimationFrame(() => this.refresh());
-    }
+  private scheduleRefresh(gate = false) {
+    const now = gate && this.doc.hidden;
+    if (this.stopped || !this.host?.isConnected || (this.refreshTimeout !== undefined && !now)) return;
+    // Chromium suspends frames in hidden pages, and a visible one can miss a
+    // frame: never wait on rAF alone. While hidden this also joins a burst, but
+    // not the draft or the selected chat: main's gate for agents reads them.
+    clearTimeout(this.refreshTimeout); this.refreshTimeout = setTimeout(() => this.refresh(), now ? 0 : 100);
+    if (!this.doc.hidden) this.refreshFrame = this.doc.defaultView?.requestAnimationFrame(() => this.refresh());
   }
   private selectionChanged = () => this.scheduleRefresh();
   private scroll = (event?: Event) => {
@@ -470,7 +488,7 @@ export class DomConnector {
     if (event?.type === 'input') {
       // Input/fill can precede observer delivery and the next animation frame.
       // Dirty composer layout and its accessible trigger immediately.
-      this.layoutDirty = true; this.updateTrigger(); this.scheduleRefresh();
+      this.layoutDirty = true; this.updateTrigger(); this.scheduleRefresh(true);
     } else if (!this.windowVisible) this.scheduleRefresh(); // Scrolling changes atBottom without DOM records.
     this.syncGhostScroll();
   };
@@ -705,10 +723,12 @@ export class DomConnector {
     clearTimeout(this.refreshTimeout); this.refreshTimeout = undefined;
     // A synchronous command/manual refresh can precede observer delivery.
     this.mutations(this.observer?.takeRecords() ?? [], false);
-    const reason = accountSafetyReason(this.doc);
-    if (reason !== this.lastAccountSafety) {
-      this.lastAccountSafety = reason;
-      this.emit({ type: 'accountSafety', reason });
+    if (fresh || this.layoutDirty) {
+      const reason = accountSafetyReason(this.doc);
+      if (reason !== this.lastAccountSafety) {
+        this.lastAccountSafety = reason;
+        this.emit({ type: 'accountSafety', reason });
+      }
     }
     const snapshot = this.read(fresh), keys = fresh ? { snapshot: snapshotKey(snapshot), suggestion: suggestionKey(snapshot) } : this.snapshotKeys.keys(snapshot), key = keys.snapshot;
     // Read composer geometry/style before navigation, picker and overlay writes.
@@ -743,7 +763,7 @@ export class DomConnector {
       clearTimeout(this.settleTimer);
       // Preserve the 500 ms stability window without a fast perpetual poll.
       const due = Math.max(this.stableSince, this.composerStableSince) + 500 - Date.now();
-      if (due > 0) this.settleTimer = setTimeout(() => { this.layoutDirty = true; this.scheduleRefresh(); }, due);
+      if (due > 0) this.settleTimer = setTimeout(() => { this.layoutDirty = true; this.refresh(); }, due);
     }
     if (this.stickersDirty) { this.stickersDirty = false; void this.indexStickers(); }
     if (replace && snapshot.focused && snapshot.draft.trim() && this.suggestion?.replace && !this.replacement) void this.replaceDraft(this.suggestion);

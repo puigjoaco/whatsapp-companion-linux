@@ -2188,7 +2188,7 @@ describe('connector work budgets', () => {
       const read = vi.spyOn(connector, 'read'); events.length = 0; frames.mockClear();
       for (let i = 0; i < 25; i++) { document.querySelector('[data-id] span')!.textContent = `Incoming ${i}`; await Promise.resolve(); }
       expect(read).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(hidden ? 1 : 100);
+      await vi.advanceTimersByTimeAsync(100);
       expect(read).toHaveBeenCalledExactlyOnceWith(false);
       expect(events.filter(event => event.type === 'snapshot')).toEqual([expect.objectContaining({ snapshot: expect.objectContaining({ messages: [expect.objectContaining({ text: 'Incoming 24' })] }) })]);
       expect(frames).toHaveBeenCalledTimes(hidden ? 0 : 1);
@@ -2260,6 +2260,82 @@ describe('connector work budgets', () => {
     } finally { connector.stop(); }
   });
 
+  function chatRows() {
+    const editor = modernFixture(), side = document.querySelector('#pane-side')!;
+    side.insertAdjacentHTML('beforeend', '<div class="row" style="transform:translateY(72px)"><div aria-selected="false"><span class="text" title="Old">Old</span><span class="time">10:00</span><span class="slot"></span></div></div>');
+    document.querySelector('#main header')!.insertAdjacentHTML('beforeend', '<span class="status" title="online">online</span>');
+    const row = side.querySelector<HTMLElement>('.row')!;
+    row.getBoundingClientRect = () => ({ width: 300, height: 72 } as DOMRect);
+    return { editor, side, row };
+  }
+  const hideWindow = { type: 'chrome', panel: null, pending: false, aiFeatures: true, windowVisible: false } as const;
+
+  test('previews, times, badges and typing in other chat rows cost no read; selecting that row still invalidates at once', async () => {
+    vi.useFakeTimers(); const { side, row } = chatRows();
+    const events: RemoteEvent[] = [], connector = new DomConnector(document, event => events.push(event)); connector.start();
+    try {
+      await vi.advanceTimersByTimeAsync(600); const read = vi.spyOn(connector, 'read');
+      row.querySelector('.time')!.textContent = '09:59'; await vi.advanceTimersByTimeAsync(20); expect(read).toHaveBeenCalledTimes(1); // A visible window may have scrolled too.
+      connector.command(hideWindow); await vi.advanceTimersByTimeAsync(600); read.mockClear(); events.length = 0;
+      for (let i = 0; i < 5; i++) {
+        row.querySelector('.text')!.textContent = `Preview ${i}`; row.querySelector('.text')!.setAttribute('title', `Preview ${i}`);
+        (row.querySelector('.time')!.firstChild as Text).data = `10:0${i}`;
+        row.querySelector('.slot')!.innerHTML = `<div><span aria-label="${i} unread messages">${i}</span></div>`;
+        row.style.transform = `translateY(${i}px)`; row.querySelector('.text')!.replaceWith(Object.assign(document.createElement('span'), { className: 'text', textContent: 'typing…' }));
+        await vi.advanceTimersByTimeAsync(200);
+      }
+      expect(read).not.toHaveBeenCalled(); expect(events).toEqual([]);
+      row.querySelector('.slot')!.innerHTML = '<img alt="Sticker">'; await vi.advanceTimersByTimeAsync(20);
+      expect(read).toHaveBeenCalledTimes(1);
+      const revision = connector['revision'];
+      side.querySelector('[aria-selected="true"]')!.setAttribute('aria-selected', 'false'); await vi.advanceTimersByTimeAsync(20);
+      expect(connector['revision']).toBe(revision + 1);
+      row.firstElementChild!.setAttribute('aria-selected', 'true'); await vi.advanceTimersByTimeAsync(20);
+      expect(connector['revision']).toBe(revision + 2);
+      expect(events.filter(event => event.type === 'snapshot').at(-1)).toMatchObject({ snapshot: { name: 'A friend', ready: false } });
+    } finally { connector.stop(); }
+  });
+
+  test('text alone in the header, a bubble or the open row is read without layout work or an account scan', async () => {
+    vi.useFakeTimers(); const { editor } = chatRows(), scan = vi.spyOn(document, 'querySelectorAll');
+    const connector = new DomConnector(document, () => {}); connector.start();
+    try {
+      connector.command(hideWindow); await vi.advanceTimersByTimeAsync(600);
+      const read = vi.spyOn(connector, 'read'), layout = vi.spyOn(connector['navigation']!, 'refresh'); scan.mockClear();
+      const scans = () => scan.mock.calls.filter(([selector]) => selector.includes('alertdialog')).length;
+      for (const target of ['.status', '#main [data-id] span', '#pane-side [aria-selected="true"]']) {
+        document.querySelector(target)!.textContent = `Changed ${target}`; await vi.advanceTimersByTimeAsync(20);
+      }
+      expect(read).toHaveBeenCalledTimes(3); expect(layout).not.toHaveBeenCalled(); expect(scans()).toBe(0);
+      expect(connector['messageContext'][0].text).toBe('Changed #main [data-id] span');
+      editor.textContent = 'A longer draft'; await vi.advanceTimersByTimeAsync(20);
+      expect(layout).toHaveBeenCalledTimes(1); expect(scans()).toBe(1);
+      document.querySelector('.status')!.className = 'status busy'; await vi.advanceTimersByTimeAsync(20);
+      expect(layout).toHaveBeenCalledTimes(2); expect(scans()).toBe(2);
+    } finally { connector.stop(); scan.mockRestore(); }
+  });
+
+  const restricted = '<div role="alert">Your account is restricted</div>';
+  test.each([
+    ['the page body', () => document.body], ['the chat list', () => document.querySelector('#pane-side')!], ['another chat row', () => document.querySelector('.row .slot')!],
+    ['the open chat row', () => document.querySelector('#pane-side [aria-selected="true"]')!], ['the chat header', () => document.querySelector('.status')!], ['the conversation', () => document.querySelector('#main')!]
+  ])('while hidden, an account notice in %s is reported when inserted, revealed or reworded', async (_place, find) => {
+    vi.useFakeTimers(); chatRows();
+    const geometry = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ width: 100, height: 20, left: 0, right: 100, top: 0, bottom: 20 } as DOMRect);
+    const events: RemoteEvent[] = [], connector = new DomConnector(document, event => events.push(event)); connector.start();
+    const reported = async () => { await vi.advanceTimersByTimeAsync(20); return events.splice(0).filter(event => event.type === 'accountSafety').map(event => event.reason); };
+    try {
+      connector.command(hideWindow); await vi.advanceTimersByTimeAsync(600); events.length = 0;
+      find().insertAdjacentHTML('beforeend', restricted); expect(await reported()).toEqual(['account-warning']);
+      find().lastElementChild!.remove(); expect(await reported()).toEqual([null]);
+      find().insertAdjacentHTML('beforeend', `<div class="wrapper" style="display:none">${restricted}</div>`); expect(await reported()).toEqual([]);
+      find().querySelector<HTMLElement>('.wrapper')!.style.display = ''; expect(await reported()).toEqual(['account-warning']);
+      const text = find().querySelector('[role="alert"]')!.firstChild as Text;
+      text.data = 'Connecting'; expect(await reported()).toEqual([null]);
+      text.data = 'Your account is suspended'; expect(await reported()).toEqual(['account-warning']);
+    } finally { connector.stop(); geometry.mockRestore(); }
+  });
+
   test('hidden mutations replace a suspended visible frame with a timer turn', async () => {
     vi.useFakeTimers(); fixture();
     const frames = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(123);
@@ -2269,10 +2345,62 @@ describe('connector work budgets', () => {
       await vi.advanceTimersByTimeAsync(600); const read = vi.spyOn(connector, 'read');
       connector['selectionChanged'](); visibility.mockReturnValue(true);
       document.querySelector('[data-id] span')!.textContent = 'Hidden incoming';
-      await vi.advanceTimersByTimeAsync(1);
+      await vi.advanceTimersByTimeAsync(100);
       expect(read).toHaveBeenCalledExactlyOnceWith(false); expect(connector['messageContext'][0].text).toBe('Hidden incoming');
       await vi.advanceTimersByTimeAsync(100); expect(read).toHaveBeenCalledTimes(1);
     } finally { connector.stop(); frames.mockRestore(); visibility.mockRestore(); }
+  });
+
+  test('while hidden, one later look catches a scroll without an event and a notice that unfolds without DOM records', async () => {
+    vi.useFakeTimers(); chatRows();
+    const events: RemoteEvent[] = [], connector = new DomConnector(document, event => events.push(event)); connector.start();
+    const box = (top: number, height = 20) => () => ({ width: 200, height, left: 0, right: 200, top, bottom: top + height } as DOMRect);
+    try {
+      connector.command(hideWindow); await vi.advanceTimersByTimeAsync(600); events.length = 0;
+      const bubble = document.querySelector<HTMLElement>('#main [data-id]')!.cloneNode(true) as HTMLElement, notice = document.createElement('div');
+      bubble.dataset.id = 'NEW123456'; bubble.dataset.testid = 'conv-msg-NEW123456'; bubble.getBoundingClientRect = box(300);
+      notice.setAttribute('role', 'alert'); notice.textContent = 'Your account is restricted'; notice.getBoundingClientRect = box(0, 0);
+      document.querySelector('#main footer')!.before(bubble); document.body.append(notice);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(events.filter(event => event.type === 'snapshot').at(-1)).toMatchObject({ snapshot: { messages: [{}, { id: 'NEW123456' }], atBottom: false } });
+      bubble.getBoundingClientRect = box(80); notice.getBoundingClientRect = box(0); await vi.advanceTimersByTimeAsync(600);
+      expect(events.filter(event => event.type === 'snapshot').at(-1)).toMatchObject({ snapshot: { atBottom: true } });
+      expect(events.filter(event => event.type === 'accountSafety')).toEqual([{ type: 'accountSafety', reason: 'account-warning' }]);
+      const read = vi.spyOn(connector, 'read'); await vi.advanceTimersByTimeAsync(60_000); expect(read).not.toHaveBeenCalled();
+    } finally { connector.stop(); }
+  });
+
+  test('a notice that unfolds without DOM records just after the window is hidden is still reported', async () => {
+    vi.useFakeTimers(); chatRows();
+    const events: RemoteEvent[] = [], connector = new DomConnector(document, event => events.push(event)); connector.start();
+    const notice = document.createElement('div'), box = (height: number) => () => ({ width: 200, height, left: 0, right: 200, top: 0, bottom: height } as DOMRect);
+    notice.setAttribute('role', 'alert'); notice.textContent = 'Your account is restricted'; notice.getBoundingClientRect = box(0);
+    try {
+      await vi.advanceTimersByTimeAsync(1200);
+      document.body.append(notice); await vi.advanceTimersByTimeAsync(20); connector.command(hideWindow); events.length = 0;
+      notice.getBoundingClientRect = box(20); await vi.advanceTimersByTimeAsync(1000);
+      expect(events.filter(event => event.type === 'accountSafety')).toEqual([{ type: 'accountSafety', reason: 'account-warning' }]);
+    } finally { connector.stop(); }
+  });
+
+  test('a hidden page reads a burst spread over several tasks once, without delaying readiness, the draft or a chat switch', async () => {
+    vi.useFakeTimers(); const editor = modernFixture();
+    const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    const events: RemoteEvent[] = [], connector = new DomConnector(document, event => events.push(event)); connector.start();
+    try {
+      await vi.advanceTimersByTimeAsync(510);
+      expect(events.filter(event => event.type === 'snapshot').at(-1)).toMatchObject({ snapshot: { conversationOpen: true, ready: true } });
+      const read = vi.spyOn(connector, 'read');
+      for (let i = 0; i < 5; i++) { document.querySelector('[data-id] span')!.textContent = `Part ${i}`; await vi.advanceTimersByTimeAsync(10); }
+      await vi.advanceTimersByTimeAsync(50);
+      expect(read).toHaveBeenCalledExactlyOnceWith(false); expect(connector['messageContext'][0].text).toBe('Part 4');
+      const snapshot = () => events.filter(event => event.type === 'snapshot').at(-1);
+      document.querySelector('[data-id] span')!.textContent = 'Part 5'; await vi.advanceTimersByTimeAsync(10); expect(read).toHaveBeenCalledOnce();
+      editor.textContent = 'Left by an agent'; await vi.advanceTimersByTimeAsync(1); expect(snapshot()).toMatchObject({ snapshot: { draft: 'Left by an agent' } });
+      await vi.advanceTimersByTimeAsync(600); expect(snapshot()).toMatchObject({ snapshot: { ready: true } });
+      document.querySelector('#pane-side [aria-selected="true"]')!.setAttribute('aria-selected', 'false'); await vi.advanceTimersByTimeAsync(1);
+      expect(snapshot()).toMatchObject({ snapshot: { ready: false } });
+    } finally { connector.stop(); visibility.mockRestore(); }
   });
 
   const offers = ['suggestion', 'thinking', 'refining'] as const;
