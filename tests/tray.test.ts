@@ -140,3 +140,17 @@ test('Plasma widget menu actions reach the app items after Plasma adds accelerat
   expect(callbacks.open).not.toHaveBeenCalled();
   for (const callback of [callbacks.toggleNotifications, callbacks.toggleStartAtLogin, callbacks.quit]) expect(callback).toHaveBeenCalledOnce();
 });
+
+test('WhatsApp rests in the tray, draws for a connected agent or work under way, and agents change nothing elsewhere', async () => {
+  const { TrayRest } = await import('../src/main/tray-rest');
+  let busy = false;
+  const calls: boolean[] = [], rest = new TrayRest({ isDestroyed: () => false, setBackgroundThrottling: allowed => { calls.push(allowed); } }, () => busy);
+  const expectCalls = (...added: boolean[]) => expect(calls.splice(0)).toEqual(added);
+  rest.agent(true); rest.agent(false); expectCalls(); // Shown, or started hidden.
+  rest.enter(); rest.enter(); expectCalls(true); // Repeating it would wake the page.
+  rest.agent(true); rest.agent(true); rest.agent(false); expectCalls(false, true);
+  rest.agent(true); busy = true; rest.agent(false); expectCalls(false); // The agent left its sticker send running.
+  busy = false; rest.agent(true); rest.agent(false); expectCalls(true);
+  rest.agent(true); rest.leave(); rest.agent(false); expectCalls(false);
+  busy = true; rest.enter(); rest.agent(true); rest.agent(false); expectCalls();
+});

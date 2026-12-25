@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import type { ConnectOverCDPTransport } from 'playwright-core';
 import { build } from 'esbuild';
 import { spawn, execFile } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, symlink, rm, readFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -89,7 +89,10 @@ fs.writeSync(5, 'H');
 const guard = new (require('node:net').Socket)({fd:6});
 process.on('SIGWINCH', () => guard.destroy());
 let ticket, active = false;
+const mark = text => fs.appendFileSync(process.env.XDG_RUNTIME_DIR + '/marks', text + '\\n');
 require('node:readline').createInterface({ input:guard }).on('line', id => {
+  if (id === 'agent' || id === 'idle') return mark(id);
+  mark('ticket');
   if (ticket) guard.write('allow ' + ticket + '\\n');
   ticket = id;
   guard.write((active ? 'deny ' + ticket + ' draft' : 'allow ' + ticket) + '\\n');
@@ -170,6 +173,10 @@ new (require('node:net').Socket)({fd:3}).setEncoding('utf8').on('data', chunk =>
       process.kill(Number(running.split(' ')[1]), 'SIGWINCH');
       await lost;
       await expect(connect()).rejects.toThrow('unavailable');
+      // The app hears of every admitted session and of its end, however it ends: cdp-stop, window
+      // shown, taken over, disconnected. A refused ticket has neither. The last guard was lost.
+      expect((await readFile(join(dir, 'marks'), 'utf8')).trim().split('\n')).toEqual(['agent', 'idle', 'agent', 'idle',
+        'ticket', 'agent', 'idle', 'ticket', 'ticket', 'agent', 'idle', 'ticket', 'agent']);
       const last = await ctl('cdp-start');
       owner.kill('SIGTERM');
       await expect(ctl('cdp-start')).rejects.toThrow('stopping');

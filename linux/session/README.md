@@ -49,15 +49,19 @@ Run `whatsapp-companion-ctl cdp-start` and use the printed port on `127.0.0.1`. 
 
 While this port is open, other local processes running as the same user can also connect. The launcher rejects web origins, other users, overlapping jobs and attempts to start this mode while the window is visible. It revokes the session on show or after 30 minutes. Check the chat for any pending send before resuming an interrupted job. No TCP listener is needed between jobs.
 
+### Drawing in the tray
+
+Once the window goes to the tray, WhatsApp stops drawing and its page reports itself hidden. The launcher tells the app when a background job of either mode starts and ends, and the page draws at normal speed in between. It still reports itself hidden, as after a launch that starts hidden. Diagnose rendering only while connected through one of these modes.
+
 ### When the interface stalls in the tray
 
-On native Wayland, Electron can stop advancing animation frames after the window returns to the tray, even while timers run and the page reports itself visible. If you have a working local XWayland display, you can opt in to using it for the whole Companion session. Other X11 apps on a [shared XWayland server](https://wayland.freedesktop.org/docs/book/Xwayland.html) have less isolation from Companion. Only enable this if you trust those apps.
+On native Wayland, Electron can stop advancing animation frames after the window returns to the tray, even while a job is connected and timers run. If you have a working local XWayland display, you can opt in to using it for the whole Companion session. Other X11 apps on a [shared XWayland server](https://wayland.freedesktop.org/docs/book/Xwayland.html) have less isolation from Companion. Only enable this if you trust those apps.
 
 To opt in, create an empty file named `use-xwayland` inside `$XDG_CONFIG_HOME/WhatsApp Companion` (normally `~/.config/WhatsApp Companion`). Remove the file to revert. The setting takes effect on the next normal launch, including launches from the menu or at login.
 
 The launcher keeps Electron's default backend unless it sees both `WAYLAND_DISPLAY` and a local `DISPLAY` such as `:0`. When the control command starts Companion through systemd, these variables come from the systemd user manager's environment.
 
-A window that starts hidden may still advance as slowly as one frame per second. Check the actual outgoing items before considering a job complete. Closing an editor does not confirm delivery.
+A window that starts hidden and was never opened may still advance as slowly as one frame per second. Check the actual outgoing items before considering a job complete. Closing an editor does not confirm delivery.
 
 ### Check an existing hidden session
 

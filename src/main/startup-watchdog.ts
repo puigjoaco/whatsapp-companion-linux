@@ -46,7 +46,7 @@ export class StartupWatchdog {
       return { observation, decision };
     }
     this.assetFailureSince = undefined; this.assetProgress = undefined;
-    // Hidden is no gate: the remote page is not throttled there, and nobody is there to reload it.
+    // Hidden is no gate: the page's timers are not throttled there, and nobody is there to reload it.
     if (gates.closing || gates.busy || !online) {
       this.splashSince = undefined; this.previous = undefined; this.changedAt = now;
       return { observation, decision: 'gated' };

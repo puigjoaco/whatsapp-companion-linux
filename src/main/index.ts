@@ -41,6 +41,7 @@ import { installEditContextMenus } from './context-menu';
 import { installRemotePermissions, NotificationConsent } from './permissions';
 import { StartAtLogin, loginExecutable } from './autostart';
 import { createCompanionTray } from './tray';
+import { TrayRest } from './tray-rest';
 import { unreadCountFromTitle } from './tray-badge';
 import { StartupDiagnostics } from './startup-diagnostics';
 import { StartupWatchdog } from './startup-watchdog';
@@ -52,6 +53,8 @@ import { safeRendererSend, requireRendererSend, positiveBounds, cleanupOnce, qui
 // compatibility fallback to remove protection from the embedded remote page.
 app.commandLine.removeSwitch('no-sandbox');
 app.enableSandbox();
+// A hidden WhatsApp stops drawing, but its timers must keep their pace for messages and notifications.
+app.commandLine.appendSwitch('disable-background-timer-throttling');
 protocol.registerSchemesAsPrivileged([{ scheme: STICKER_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 const fixture = process.argv.includes('--fixture') && !app.isPackaged;
 const dataArg = process.argv.find(x => x.startsWith('--data-dir='));
@@ -207,11 +210,14 @@ async function start() {
     win.setSkipTaskbar(false); if (!win.isVisible()) win.show();
     win.moveTop(); win.focus(); maybeAskNotifications();
   };
+  // An action under way in the page. A reload or a rest without frames would break it.
+  const acting = () => permissionDialogsOpen > 0 || Boolean(assistant.pending) || Boolean(makerInputOwner) ||
+    Boolean(stickerTransfer.send && ['finding', 'preparing', 'sending'].includes(stickerTransfer.send.state));
+  const hideToTray = () => { trayRest.enter(); win.hide(); win.setSkipTaskbar(true); };
   const activateTray = () => {
     if (closing || win.isDestroyed()) return;
-    if (process.platform === 'linux' && win.isVisible() && !win.isMinimized() && win.isFocused()) {
-      win.hide(); win.setSkipTaskbar(true);
-    } else showWindow();
+    if (process.platform === 'linux' && win.isVisible() && !win.isMinimized() && win.isFocused()) hideToTray();
+    else showWindow();
   };
   const controls = new WebContentsView({ webPreferences: { preload: join(root, 'local.cjs'), partition: 'companion-controls', contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true } });
   // WhatsApp rejects Electron-branded user agents despite the current Chromium engine.
@@ -222,6 +228,9 @@ async function start() {
   // Electron 44 exposes no UA metadata parameter; its Chromium client hints remain unchanged.
   remoteSession.setUserAgent(userAgent);
   const remote = new WebContentsView({ webPreferences: { preload: join(root, 'remote.cjs'), session: remoteSession, contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, spellcheck: true, backgroundThrottling: false } });
+  // Armed automatic replies need the page to scroll to new messages. Like an action under way, they keep it drawing.
+  const trayRest = new TrayRest(remote.webContents, () => acting() ||
+    Object.values(store.state.auto).some(rules => rules.enabled && !rules.paused));
   remote.webContents.on('page-title-updated', (_event, title) => {
     if (!closing) tray?.setUnreadCount(unreadCountFromTitle(title));
   });
@@ -616,7 +625,7 @@ async function start() {
   ipcMain.on('companion:boot-heartbeat', (event, raw: unknown) => {
     if (!isRemote(event) || win.isDestroyed()) return;
     const result = startupWatchdog.accept(raw, performance.now(), { closing,
-      busy: permissionDialogsOpen > 0 || Boolean(assistant.pending) || Boolean(makerInputOwner) || Boolean(stickerTransfer.send && ['finding', 'preparing', 'sending'].includes(stickerTransfer.send.state)) });
+      busy: acting() });
     if (!result) return;
     const { observation, decision } = result;
     if (!detectorSeen) { detectorSeen = true; startupDiagnostics.record('detector-ready', { generation: bootSession.generation }); }
@@ -1089,7 +1098,7 @@ async function start() {
   });
   let drainStarted = false;
   win.on('close', event => {
-    if (tray && !closing) { event.preventDefault(); win.hide(); win.setSkipTaskbar(true); return; }
+    if (tray && !closing) { event.preventDefault(); hideToTray(); return; }
     beginClosing();
     if (!indexDrained) {
       event.preventDefault();
@@ -1130,7 +1139,7 @@ async function start() {
     reportHidden();
     const visible = !win.isDestroyed() && win.isVisible() && !win.isMinimized();
     startupDiagnostics.record('visibility', { visible });
-    if (visible) maybeAskNotifications();
+    if (visible) { trayRest.leave(); maybeAskNotifications(); }
     syncChrome();
   };
   win.on('show', recordVisibility); win.on('hide', recordVisibility); win.on('minimize', recordVisibility); win.on('restore', recordVisibility);
@@ -1150,7 +1159,7 @@ async function start() {
       if (chat.composing) return 'composing';
       if (chat.conversationOpen && !chat.ready) return 'chat-loading';
       return undefined;
-    });
+    }, connected => trayRest.agent(connected));
   }
   // Linux can focus the empty base page after both a Wayland remap and Alt-Tab.
   // Restore the user's last view, even with Settings open over the composer.

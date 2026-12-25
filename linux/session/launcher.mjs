@@ -30,11 +30,19 @@ function launch(executable, argv) {
   const [, , , input, output, visibility, guard] = child.stdio;
   const pipe = chromiumPipe(input, output);
   let hidden = false, ready = false, disconnected = false, session, timer, opening = false, generation = 0;
+  // In the tray the app draws only while an agent is connected. It hears of one as soon as it is admitted.
+  let agent = false;
+  function connected(active) {
+    if (active === agent) return;
+    agent = active;
+    if (guard.writable) guard.write(active ? 'agent\n' : 'idle\n');
+  }
   function revoke() {
     ++generation;
     clearTimeout(timer);
     session?.close();
     session = undefined;
+    connected(false);
   }
   // At logout systemd can stop Electron's scope and the launcher separately.
   // Give Electron time to drain and flush before forwarding a second SIGTERM.
@@ -67,6 +75,7 @@ function launch(executable, argv) {
     session.approved = true;
     clearTimeout(timer);
     timer = setTimeout(revoke, 30 * 60_000);
+    connected(true);
     pipe.connect(owner, undefined, true).catch(() => owner.destroy());
   });
   function background(owner) {
@@ -118,6 +127,7 @@ function launch(executable, argv) {
           return request.end('Error: Session cancelled');
         }
         session = next;
+        connected(true);
         timer = setTimeout(revoke, 30 * 60_000);
         request.end(String(session.port));
       } catch { request.end('Error: Cannot open a local debugging port'); }

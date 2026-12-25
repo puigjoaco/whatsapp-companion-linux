@@ -348,8 +348,8 @@ export class DomConnector {
   }
   // Mutation/load events drive discovery. Poll only for changes without DOM
   // records (visibility, layout, focus/readiness and native picker transitions).
-  // The remote stays unthrottled in the tray, so the page cannot tell it is
-  // hidden; main says so, and nobody sees layout or focus there.
+  // The page cannot always tell that its window is out of sight; main says so,
+  // and nobody sees layout or focus there.
   private poll() {
     clearInterval(this.timer);
     this.timer = this.windowVisible ? setInterval(() => { this.layoutDirty = true; this.refresh(); }, 1000) : undefined;

@@ -69,7 +69,7 @@ vi.mock('electron', async () => {
   mocks.ipc = Object.assign(new EventEmitter(), { handle: (name: string, handler: (...args: any[]) => any) => mocks.handlers.set(name, handler) });
   mocks.app = Object.assign(new EventEmitter(), {
     isPackaged: false, directory: '',
-    commandLine: { removeSwitch() {}, hasSwitch: () => true, appendSwitch() {}, getSwitchValue: vi.fn(() => 'wayland') }, enableSandbox() {}, setName() {},
+    commandLine: { removeSwitch() {}, hasSwitch: () => true, appendSwitch: vi.fn(), getSwitchValue: vi.fn(() => 'wayland') }, enableSandbox() {}, setName() {},
     setPath(_name: string, value: string) { this.directory = value; }, getPath() { return this.directory; },
     getVersion: () => '0.1.0', requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(), quit: vi.fn(), relaunch: vi.fn()
   });
@@ -450,12 +450,57 @@ test('the remote page is told when the window is hidden, minimized or shown', ()
   win.minimized = true; win.emit('minimize'); expect(chrome()).toMatchObject({ windowVisible: false });
   win.restore(); expect(chrome()).toMatchObject({ windowVisible: true });
 });
-test('remote stays unthrottled after shell readiness for hidden delivery', () => {
+test('remote stays unthrottled after shell readiness while the window is shown or was never opened', () => {
   const contents = mocks.views[1].webContents, heartbeat = { ...bootSession(), phase: 'splash', progress: null, visible: true, online: true };
   expect(contents.throttling).toBe(false);
   mocks.ipc.emit('companion:boot-heartbeat', bootEvent(), { ...heartbeat, phase: 'login' }); expect(contents.throttling).toBe(false);
   mocks.ipc.emit('companion:boot-heartbeat', bootEvent(), { ...heartbeat, generation: 0, phase: 'shell' }); expect(contents.throttling).toBe(false);
   mocks.ipc.emit('companion:boot-heartbeat', bootEvent(), { ...heartbeat, phase: 'shell' }); expect(contents.throttling).toBe(false);
+});
+test.each(['close', 'tray icon'] as const)('WhatsApp may stop drawing just before the window goes to the tray by %s, and draws again when shown', way => {
+  const contents = mocks.views[1].webContents, win = mocks.windows[0], tray = mocks.trays[0], originalPlatform = process.platform;
+  const hide = win.hide.getMockImplementation()!, atHide: boolean[] = [];
+  win.hide.mockImplementation(() => { atHide.push(contents.throttling); hide(); });
+  const set = vi.spyOn(contents, 'setBackgroundThrottling');
+  try {
+    Object.defineProperty(process, 'platform', { value: 'linux' }); // The icon only hides the window there.
+    for (let round = 0; round < 2; round++) {
+      if (way === 'close') win.close(); else tray.emit('click');
+      expect(win.visible).toBe(false); expect(contents.throttling).toBe(true);
+      tray.emit('click'); expect(win.visible).toBe(true); expect(contents.throttling).toBe(false);
+    }
+  } finally { Object.defineProperty(process, 'platform', { value: originalPlatform }); }
+  // Allowing it after hiding leaves the page half awake, and repeating it wakes a resting page.
+  expect(atHide).toEqual([true, true]); expect(set.mock.calls).toEqual([[true], [false], [true], [false]]);
+  // A hidden page's timers would slow down without this.
+  expect(mocks.app.commandLine.appendSwitch).toHaveBeenCalledWith('disable-background-timer-throttling');
+});
+test('a window closed while minimized draws again once restored, even without a show event', () => {
+  const contents = mocks.views[1].webContents, win = mocks.windows[0];
+  win.minimized = true; win.emit('minimize'); win.close(); expect(contents.throttling).toBe(true);
+  win.restore(); expect(contents.throttling).toBe(true); // Still hidden.
+  win.visible = true; win.emit('restore'); expect(contents.throttling).toBe(false);
+});
+test.each(['open permission prompt', 'sticker send', 'armed automatic reply', 'paused automatic reply'] as const)('in the tray WhatsApp keeps drawing only for work that needs it: %s', async reason => {
+  const contents = mocks.views[1].webContents, win = mocks.windows[0], act = (action: object) => mocks.handlers.get('companion:action')!(localEvent(), action);
+  if (reason === 'open permission prompt') {
+    mocks.messageBox.mockReturnValue(new Promise(() => {}));
+    contents.session.setPermissionRequestHandler.mock.lastCall[0](contents, 'media', () => {}, { isMainFrame: true, requestingUrl: contents.url });
+  } else if (reason === 'sticker send') {
+    const bytes = Buffer.from('RIFF\x10\0\0\0WEBPANIM\x04\0\0\0\0\0\0\0', 'latin1');
+    connectorReady(); acknowledgeSnapshot();
+    mocks.ipc.emit('companion:event', bootEvent(), { type: 'sticker', image: `data:image/webp;base64,${bytes.toString('base64')}` });
+    await vi.waitFor(() => expect(localStatus().state.stickers).toHaveLength(1));
+    await act({ type: 'panel', panel: 'stickers' });
+    await act({ type: 'sendSticker', id: localStatus().state.stickers[0].id, nonce: '00000000-0000-4000-8000-000000000001', destinationToken: localStatus().chat.destinationToken });
+    expect(localStatus().stickerSend).toMatchObject({ state: 'finding' });
+  } else {
+    connectorReady(); await act({ type: 'preferences', scope: 'global', patch: { aiFeatures: true } }); acknowledgeSnapshot();
+    await act({ type: 'autoPermission', chatId: '123@c.us', permission: 'enable' });
+    if (reason === 'paused automatic reply') await act({ type: 'autoPermission', chatId: '123@c.us', permission: 'pause' });
+    expect(localStatus().state.auto['123@c.us']).toMatchObject({ enabled: true, paused: reason === 'paused automatic reply' });
+  }
+  win.close(); expect(win.visible).toBe(false); expect(contents.throttling).toBe(reason === 'paused automatic reply');
 });
 test('structural diagnostics authenticate and validate heartbeats, logging once per document session', () => {
   const contents = mocks.views[1].webContents;

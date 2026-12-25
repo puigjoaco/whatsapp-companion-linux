@@ -102,11 +102,13 @@ export async function runTrayDesktop() {
     expect(await app.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0], remote = win.contentView.children[0].webContents;
       return { visible: win.isVisible(), remoteAlive: !remote.isDestroyed(), throttled: remote.getBackgroundThrottling() };
-    })).toEqual({ visible: false, remoteAlive: true, throttled: false });
+    })).toEqual({ visible: false, remoteAlive: true, throttled: true });
     expect(await remote.evaluate(() => window.notificationReloadSentinel)).toBe('same document');
     if (process.platform === 'linux' && await app.evaluate(({ app }) => app.commandLine.getSwitchValue('ozone-platform')) === 'x11') {
-      // Check the X11 backend after closing to the tray. An empty rAF loop
-      // can keep running even when DOM updates stall after a few frames.
+      // Playwright keeps its pages visible, so the rest itself cannot be seen here. Allow
+      // drawing again, as main does for an agent, and check the X11 backend: an empty rAF
+      // loop can keep running even when DOM updates stall after a few frames.
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children[0].webContents.setBackgroundThrottling(false));
       const steps = await remote.evaluate(() => new Promise(resolve => {
         const label = document.createElement('div');
         label.style.cssText = 'position:fixed;top:0;left:0;z-index:100';
@@ -122,7 +124,7 @@ export async function runTrayDesktop() {
         frame = requestAnimationFrame(advance);
       }));
       expect(steps).toBe(7);
-      console.log('PASS the X11 renderer advances seven DOM updates after closing to the tray');
+      console.log('PASS the X11 renderer advances seven DOM updates in the tray once drawing is allowed again');
     }
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children[0].webContents.focus());
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible())).toBe(false);

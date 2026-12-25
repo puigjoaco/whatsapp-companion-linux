@@ -18,7 +18,8 @@ test('background access requires an inactive window and fresh approval after int
     read() {},
     write(bytes, _, done) { replies.push(bytes.toString().trim()); done(); }
   });
-  guardBackgroundAccess(win as BrowserWindow, [view as WebContents], pipe, () => busy);
+  const agent: boolean[] = []; pipe.on('error', () => {});
+  guardBackgroundAccess(win as BrowserWindow, [view as WebContents], pipe, () => busy, connected => agent.push(connected));
   await new Promise<void>(resolve => pipe.once('resume', resolve));
   function check(expectation: 'allow' | DenyReason) {
     const ticket = randomUUID();
@@ -61,7 +62,10 @@ test('background access requires an inactive window and fresh approval after int
   const hiddenJob = check('allow');
   win.emit('show');
   expect(replies.shift()).toBe('cancel ' + hiddenJob);
+  // Session marks are not tickets: they get no answer and grant nothing.
+  pipe.push('agent\nidle\n'); expect(agent).toEqual([true, false]); expect(replies).toEqual([]);
   destroyed = true;
   check('closing');
-  pipe.destroy();
+  pipe.push('agent\n'); pipe.destroy(new Error('lost launcher'));
+  await expect.poll(() => agent).toEqual([true, false, true, false]); // Nobody stays connected.
 });

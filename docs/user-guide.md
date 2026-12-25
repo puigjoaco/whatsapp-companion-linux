@@ -282,7 +282,7 @@ The tray icon stays available while Companion runs.
 
 ## Startup and loading
 
-Companion starts with a lightweight isolated detector and defers overlays, message observation and sticker discovery only while a recognized WhatsApp splash is present, for at most 20 seconds. Shell, login/QR, blocked and unknown screens activate the connector immediately, preserving logout and account-warning safety checks. Remote background throttling stays disabled so WhatsApp can receive messages and show permitted notifications while hidden.
+Companion starts with a lightweight isolated detector and defers overlays, message observation and sticker discovery only while a recognized WhatsApp splash is present, for at most 20 seconds. Shell, login/QR, blocked and unknown screens activate the connector immediately, preserving logout and account-warning safety checks. In the tray WhatsApp stops drawing to save power, like a browser tab in the background, but it keeps running at full speed, so it receives messages and shows permitted notifications.
 
 If a recognized loading splash remains for at least 60 seconds with no phase or coarse progress change for at least 30 seconds, Companion can reload WhatsApp normally.
 
